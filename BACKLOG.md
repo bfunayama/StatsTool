@@ -60,9 +60,9 @@ each a 5-point grid over the same features) into per-feature Kano **category** v
 **Status:** Backlog
 **Added:** 2026-11-18
 
-- [ ] **Dynamic window sizing + viewport-safe Row/Column dropdowns** — make crosstab builder
-  layout respond cleanly to window size changes, and prevent Row/Column dropdown menus from
-  extending past the viewport.
+- [ ] **Viewport-safe Row/Column dropdowns** — prevent crosstab Row/Column
+  dropdown menus from extending past the viewport. The workspace now expands
+  with the window and Variables tab columns can be resized.
 - [x] **Merge merged groups** — select existing groups with other rows or simple
   columns to merge, NET, or hide them together.
 - [ ] **Right-click rename in crosstabs** — add a **Rename** action to the crosstab
@@ -70,17 +70,24 @@ each a 5-point grid over the same features) into per-feature Kano **category** v
 - [ ] **Remove and rebase crosstab columns** - add a right-click **Remove** option that
   removes a column from the crosstab and automatically recalculates the table's base,
   unlike **Hide**, which only conceals it. Added: 2026-11-23.
-- [ ] **Table panel multi-selection and bulk deletion** - support Shift-click for range
-  selection and Command-click for toggling individual tables; remove the selection
-  checkboxes and add a **Delete selected** button.
-- [ ] **Bulk actions for tables** - select a folder and apply changes such as a Column
-  selection, Filter, or Weight to all its child tables. Added: 2026-11-23.
-- [ ] **+ Table duplicates the current table** - create a saved duplicate with fields
-  preselected from the current crosstab, rather than a blank, unsaved draft.
-- [ ] **Dynamic table names until manually renamed** - automatically update a table's
-  name to reflect its selected Row and Column while it has never been manually renamed.
-  Once manually renamed, preserve that name across subsequent crosstab changes until
-  the user manually renames it again.
+- [x] **Table panel multi-selection and bulk deletion** - selection is shown as a
+  highlight (no checkboxes). Shift-click selects a range and Cmd/Ctrl-click toggles
+  individual tables. A table and a folder can't be selected together. **Delete selected**
+  asks for confirmation. Folder selection covers its direct children only; folder
+  deletion removes the folder and its contents.
+- [x] **Bulk actions for tables** - with several tables or a folder selected, Row,
+  Column, Filter, Weight, and Cell/Summary statistics can be applied to all of them.
+  Fields that differ show "(mixed)", and stats that differ show "(some tables)".
+  Significance and correlation stay per-table. Drivers and segmentations are skipped.
+  Grid-row tables are skipped for Column. Added: 2026-11-23.
+- [x] **+ Table duplicates the current table** - "+ Table" copies the selected table
+  (or the last-opened table when none is selected) into the active folder and selects it.
+- [x] **Dynamic table names until manually renamed** - a new table is named
+  "[ROW] by [COLUMN]" and follows its Row and Column. Once the user types a title, the
+  name is saved as manual (`name_manual`) and stops updating. Existing tables count as manual.
+- [x] **Shared category settings per variable** - category groups, renames, hidden
+  categories, and order apply across all tables for a variable, and are reset only when
+  that variable's category settings are next edited. Done (browser-tested on rename).
 - [ ] **Define labels when converting numeric to categorical** - in the Variables tab,
   allow users to define category labels for the existing numeric values when switching
   a variable's Type from numeric to categorical.

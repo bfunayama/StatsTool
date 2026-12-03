@@ -1146,6 +1146,8 @@ def update_crosstabs(dataset_id: str, payload: CrosstabsUpdate) -> DatasetMeta:
     meta, _ = _load(dataset_id)
     _collect_node_ids(payload.crosstabs, set())
     meta.crosstabs = payload.crosstabs
+    if payload.category_defaults is not None:
+        meta.category_defaults = payload.category_defaults
     storage.save_meta(meta)
     return meta
 

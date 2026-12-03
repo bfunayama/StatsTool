@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { WeightDialog } from './WeightDialog'
 import { CountDialog } from './CountDialog'
 import { RuleDialog } from './RuleDialog'
@@ -35,6 +35,11 @@ import {
 } from '../api'
 import { useBackdropDismiss } from '../useBackdropDismiss'
 import { derivedSources, originalSources } from './variableSources'
+import {
+  COLUMN_WIDTHS_KEY,
+  readColumnWidths,
+  resizeColumns,
+} from './variableColumnWidths'
 
 interface Props {
   meta: DatasetMeta
@@ -69,6 +74,11 @@ function valuesForRecode(recode: Recode): ValueAttribute[] {
 }
 
 export function VariableEditor({ meta, onChanged }: Props) {
+  const [columnWidths, setColumnWidths] = useState(() =>
+    readColumnWidths(localStorage.getItem(COLUMN_WIDTHS_KEY)),
+  )
+  const tableRef = useRef<HTMLTableElement>(null)
+  const resizeRef = useRef<{ index: number; x: number; widths: number[]; tableWidth: number } | null>(null)
   const [variables, setVariables] = useState<Variable[]>(meta.variables)
   const [questions, setQuestions] = useState<Question[]>(meta.questions ?? [])
   const [search, setSearch] = useState('')
@@ -100,6 +110,28 @@ export function VariableEditor({ meta, onChanged }: Props) {
   const saveTimer = useRef<number | null>(null)
   const firstRun = useRef(true)
   const skipNextSave = useRef(false)
+
+  useEffect(() => {
+    localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths))
+  }, [columnWidths])
+
+  function startColumnResize(e: ReactPointerEvent<HTMLSpanElement>, index: number) {
+    if (e.button !== 0 || !tableRef.current) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resizeRef.current = {
+      index,
+      x: e.clientX,
+      widths: columnWidths,
+      tableWidth: tableRef.current.getBoundingClientRect().width,
+    }
+  }
+
+  function moveColumnResize(e: ReactPointerEvent<HTMLSpanElement>) {
+    const drag = resizeRef.current
+    if (!drag) return
+    setColumnWidths(resizeColumns(drag.widths, drag.index, e.clientX - drag.x, drag.tableWidth))
+  }
 
   // Re-sync when the dataset metadata changes externally (undo/redo, dialogs,
   // dataset switch) — but ignore our own auto-save echo so typing isn't disrupted.
@@ -442,14 +474,39 @@ export function VariableEditor({ meta, onChanged }: Props) {
       {error && <p className="error">{error}</p>}
 
       <div className="table-scroll">
-        <table className="grid vars">
+        <table className="grid vars" ref={tableRef}>
+          <colgroup>
+            {columnWidths.map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}
+          </colgroup>
           <thead>
             <tr>
-              <th style={{ width: '2rem' }} />
-              <th>Variable</th>
-              <th>Label</th>
-              <th style={{ width: '9rem' }}>Type</th>
-              <th style={{ width: '16rem' }}>Actions</th>
+              {['', 'Variable', 'Label', 'Type', 'Actions'].map((label, index) => (
+                <th key={label || 'expand'}>
+                  {label}
+                  {index > 0 && index < columnWidths.length - 1 && (
+                    <span
+                      className="var-column-resizer"
+                      role="separator"
+                      aria-label={`Resize ${label} column`}
+                      aria-orientation="vertical"
+                      aria-valuenow={Math.round(columnWidths[index])}
+                      tabIndex={0}
+                      onPointerDown={(e) => startColumnResize(e, index)}
+                      onPointerMove={moveColumnResize}
+                      onPointerUp={() => { resizeRef.current = null }}
+                      onPointerCancel={() => { resizeRef.current = null }}
+                      onLostPointerCapture={() => { resizeRef.current = null }}
+                      onKeyDown={(e) => {
+                        if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || !tableRef.current) return
+                        e.preventDefault()
+                        const delta = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 40 : 10)
+                        const width = tableRef.current.getBoundingClientRect().width
+                        setColumnWidths((current) => resizeColumns(current, index, delta, width))
+                      }}
+                    />
+                  )}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>

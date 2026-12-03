@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
@@ -13,6 +14,7 @@ import {
   exportXlsx,
   type BannerColumnGroup,
   type BannerSegment,
+  type CategorySettings,
   type Condition,
   type CrosstabColumn,
   type CrosstabGroup,
@@ -28,11 +30,38 @@ import {
 } from '../api'
 import { DriverPanel, defaultDriverSpec } from './DriverPanel'
 import {
+  NO_SELECTION,
+  applyCategoryEdits,
+  applyTreeClick,
+  categoryJson,
+  categoryKeyForColumn,
+  categoryKeyForColumnValue,
+  categoryKeyForRow,
+  categorySettingsFor,
+  countAnalyses,
+  flattenTree,
+  selectionAnalyses,
+  sharedValue,
+  statState,
+  topLevelSelection,
+  type StatState,
+  type TreeSelection,
+} from './crosstabTree'
+import {
   SegmentationPanel,
   defaultSegmentationSpec,
 } from './SegmentationPanel'
 import { useBackdropDismiss } from '../useBackdropDismiss'
 import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
+
+// Snapshot of the open table's row and column category settings, used to spot edits.
+interface CategoryBase {
+  id: string
+  rowKey: string | null
+  colKey: string | null
+  rowJson: string
+  colJson: string
+}
 
 interface Props {
   meta: DatasetMeta
@@ -74,6 +103,26 @@ const SIG_STATS: { key: SigStat; label: string }[] = [
 const NUMERIC_SUMMARY_ROW: Set<SummaryRowStat> = new Set(['total_sum', 'mean'])
 // Total Sum / Mean summary columns need the column to have numeric values.
 const NUMERIC_SUMMARY_COL: Set<SummaryColStat> = new Set(['total_sum', 'mean'])
+
+// Bulk editing: shared-value placeholders and the canonical stat order.
+const MIXED = '__mixed__'
+const BULK_ADVANCED = '__advanced__'
+type StatGroup = 'cell_stats' | 'summary_rows' | 'summary_cols'
+const BULK_STAT_ORDER: Record<StatGroup, string[]> = {
+  cell_stats: CELL_STATS.map((s) => s.key),
+  summary_rows: SUMMARY_ROW_STATS.map((s) => s.key),
+  summary_cols: SUMMARY_COL_STATS.map((s) => s.key),
+}
+
+// The column picker's value for a saved spec (mirrors columnPayload).
+function colSelValue(spec: SavedCrosstabSpec): string {
+  if (spec.column) return spec.column
+  const banner = spec.banner ?? []
+  if (banner.length === 1 && banner[0].question && !banner[0].variables?.length)
+    return `q:${banner[0].question}`
+  if (banner.length > 0) return BULK_ADVANCED
+  return TOTAL
+}
 
 // Column value meaning "no crossing variable" — a single Total-sample banner.
 const TOTAL = '__total__'
@@ -217,6 +266,33 @@ function duplicateNode(node: CrosstabNode, rename = true): CrosstabNode {
     name: rename ? `Copy of ${node.name}` : node.name,
     spec: node.spec ? structuredClone(node.spec) : null,
     children: node.children.map((c) => duplicateNode(c, false)),
+  }
+}
+
+// Starting spec for "+ Table" when there is nothing to copy yet.
+function defaultTableSpec(): SavedCrosstabSpec {
+  return {
+    row: { kind: 'total', ref: '' },
+    column: null,
+    banner: [],
+    filter_id: null,
+    weight: null,
+    display: {
+      cell_stats: ['col_pct'],
+      summary_rows: ['total_count'],
+      summary_cols: [],
+      significance: [],
+    },
+    row_groups: [],
+    column_groups: [],
+    row_renames: {},
+    column_renames: {},
+    row_hidden: [],
+    column_hidden: [],
+    row_order: [],
+    column_order: [],
+    correlation: false,
+    corr_with: null,
   }
 }
 
@@ -420,14 +496,27 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [treeError, setTreeError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState<CrosstabNode | null>(null)
+  // Nodes queued for the delete confirmation (one for ✕, many for "Delete selected").
+  const [pendingDelete, setPendingDelete] = useState<CrosstabNode[] | null>(null)
   const [dragNodeId, setDragNodeId] = useState<string | null>(null)
   const [dropInfo, setDropInfo] = useState<{
     targetId: string | null
     position: DropPosition
   } | null>(null)
-  // Multi-select of saved tables for export, plus export progress/error.
-  const [exportSel, setExportSel] = useState<Set<string>>(new Set())
+  // Highlighted tree items (tables or folders, never both), plus export progress/error.
+  const [treeSel, setTreeSel] = useState<TreeSelection>(NO_SELECTION)
+  const [bulkNote, setBulkNote] = useState<string | null>(null)
+  // Last valid builder spec, copied by "+ Table" when no table is selected.
+  const lastSpecRef = useRef<SavedCrosstabSpec | null>(null)
+  // Latest tree and shared category settings, read by timers and handlers.
+  const treeRef = useRef<CrosstabNode[]>(meta.crosstabs ?? [])
+  const defaultsRef = useRef<Record<string, CategorySettings>>(
+    meta.category_defaults ?? {},
+  )
+  const saveSeqRef = useRef(0)
+  const categoryBaseRef = useRef<CategoryBase | null>(null)
+  const pendingCategoryRef = useRef<Record<string, CategorySettings>>({})
+  const categoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [exporting, setExporting] = useState(false)
   const [exportChoice, setExportChoice] = useState<'all' | 'selected' | null>(
     null,
@@ -519,13 +608,20 @@ export function CrosstabView({ meta, onChanged }: Props) {
 
   useEffect(() => {
     setTree(meta.crosstabs ?? [])
-  }, [meta.crosstabs])
+    treeRef.current = meta.crosstabs ?? []
+    defaultsRef.current = meta.category_defaults ?? {}
+  }, [meta.crosstabs, meta.category_defaults])
 
+  // Only the newest save may refresh the view: an older reply would revert newer edits.
   function persistTree(next: CrosstabNode[]) {
+    treeRef.current = next
     setTree(next)
     setTreeError(null)
-    saveCrosstabs(meta.id, next)
-      .then(onChanged)
+    const seq = ++saveSeqRef.current
+    saveCrosstabs(meta.id, next, defaultsRef.current)
+      .then((saved) => {
+        if (seq === saveSeqRef.current) onChanged(saved)
+      })
       .catch((err) =>
         setTreeError(err instanceof Error ? err.message : 'Could not save'),
       )
@@ -579,6 +675,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
   }
 
   function loadSpec(spec: SavedCrosstabSpec) {
+    // Freshly loaded settings are not edits; the next save re-takes the snapshot.
+    categoryBaseRef.current = null
     setRowValue(encodeRow(spec.row))
     const b = spec.banner ?? []
     // A single Pick-Any question segment shows in the Column picker, not the
@@ -629,42 +727,144 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const dirty =
     selectedNode?.spec != null &&
     (JSON.stringify(builderSpec) !== JSON.stringify(selectedNode.spec) ||
-      titleDraft.trim() !== selectedNode.name)
+      (titleDraft.trim() || (builderSpec ? specName(builderSpec) : '')) !==
+        selectedNode.name)
 
   const driverNode =
     selectedNode && selectedNode.kind === 'driver' ? selectedNode : null
   const segmentationNode =
     selectedNode && selectedNode.kind === 'segmentation' ? selectedNode : null
 
-  function autoName(): string {
-    return colValue && colValue !== TOTAL
-      ? `${rowLabelFor(rowValue)} by ${colLabelFor(colValue)}`
-      : rowLabelFor(rowValue)
+  // Folder or multi-selection: the bulk panel edits every table it covers.
+  const selectedRoot = treeSel.ids.length === 1 ? findNode(tree, treeSel.ids[0]) : null
+  const bulkMode = treeSel.ids.length > 1 || selectedRoot?.kind === 'folder'
+  const selAnalyses = selectionAnalyses(tree, treeSel.ids)
+  const pickedIds = new Set(treeSel.ids)
+  const bulkSpecs = selAnalyses.flatMap((n) =>
+    n.kind === 'crosstab' && n.spec ? [{ node: n, spec: n.spec }] : [],
+  )
+
+  // Table name from its spec: "Row by Column", or just the row when no column.
+  function specName(spec: SavedCrosstabSpec): string {
+    const rowLabel = rowLabelFor(encodeRow(spec.row))
+    const banner = spec.banner ?? []
+    let colLabel: string | null = null
+    if (spec.column) colLabel = colLabelFor(spec.column)
+    else if (banner.length === 1 && banner[0].question && !banner[0].variables?.length)
+      colLabel = colLabelFor(`q:${banner[0].question}`)
+    else if (banner.length > 0) colLabel = 'Advanced banner'
+    return colLabel ? `${rowLabel} by ${colLabel}` : rowLabel
   }
 
-  // Auto-save the builder: a valid new draft (Row chosen) creates a table node;
-  // edits to an open table save into it. Debounced so bursts collapse.
+  function setRowCategory(s: CategorySettings) {
+    setRowGroups(s.groups)
+    setRowRenames(s.renames)
+    setRowHidden(new Set(s.hidden))
+    setRowOrderList(s.order)
+  }
+
+  function setColumnCategory(s: CategorySettings) {
+    setColumnGroups(s.groups)
+    setColRenames(s.renames)
+    setColHidden(new Set(s.hidden))
+    setColOrderList(s.order)
+  }
+
+  // Applies queued category edits to every table that uses those variables.
+  function flushCategoryEdits() {
+    categoryTimerRef.current = null
+    const edits = pendingCategoryRef.current
+    if (Object.keys(edits).length === 0) return
+    pendingCategoryRef.current = {}
+    defaultsRef.current = { ...defaultsRef.current, ...edits }
+    persistTree(applyCategoryEdits(treeRef.current, edits))
+  }
+
+  function scheduleCategoryFlush() {
+    if (categoryTimerRef.current) clearTimeout(categoryTimerRef.current)
+    categoryTimerRef.current = setTimeout(flushCategoryEdits, 500)
+  }
+
+  // Compares the open table's category settings with the last snapshot. A change
+  // is an edit, queued to apply to every table that uses the same variable or
+  // Pick-Any question on that dimension.
+  function trackCategoryEdits(spec: SavedCrosstabSpec, id: string) {
+    const rowKey = categoryKeyForRow(spec.row)
+    const colKey = categoryKeyForColumn(spec)
+    const rowSettings: CategorySettings = {
+      groups: rowGroups,
+      renames: rowRenames,
+      hidden: [...rowHidden],
+      order: rowOrderList,
+    }
+    const colSettings: CategorySettings = {
+      groups: columnGroups,
+      renames: colRenames,
+      hidden: [...colHidden],
+      order: colOrderList,
+    }
+    const rowJson = categoryJson(rowSettings)
+    const colJson = categoryJson(colSettings)
+    const base = categoryBaseRef.current
+    let snapshotRow = rowJson
+    let snapshotCol = colJson
+    if (base && base.id === id && base.rowKey === rowKey && base.colKey === colKey) {
+      const rowChanged = rowKey !== null && rowJson !== base.rowJson
+      const colChanged = colKey !== null && colJson !== base.colJson
+      const edits: Record<string, CategorySettings> = {}
+      if (rowChanged && rowKey) edits[rowKey] = rowSettings
+      if (colChanged && colKey && !(rowChanged && colKey === rowKey))
+        edits[colKey] = colSettings
+      if (Object.keys(edits).length > 0) {
+        pendingCategoryRef.current = { ...pendingCategoryRef.current, ...edits }
+        scheduleCategoryFlush()
+      }
+      // The same variable on both axes shares one setting, so mirror it onto both.
+      const shared = rowKey !== null && rowKey === colKey ? edits[rowKey] : undefined
+      if (shared) {
+        setRowCategory(shared)
+        setColumnCategory(shared)
+        snapshotRow = categoryJson(shared)
+        snapshotCol = snapshotRow
+      }
+    }
+    categoryBaseRef.current = {
+      id,
+      rowKey,
+      colKey,
+      rowJson: snapshotRow,
+      colJson: snapshotCol,
+    }
+  }
+
+  // Auto-save the open table. A manual title (non-empty titleDraft) is kept
+  // as-is; an empty title keeps the name in step with the row and column.
   useEffect(() => {
     if (driverNode || segmentationNode || !builderSpec) return
-    const name = titleDraft.trim() || autoName()
+    lastSpecRef.current = builderSpec
+    if (!selectedId) {
+      categoryBaseRef.current = null
+      return
+    }
+    trackCategoryEdits(builderSpec, selectedId)
+    const manual = titleDraft.trim()
+    const name = manual || specName(builderSpec)
+    const nameManual = manual !== ''
     const t = setTimeout(() => {
-      if (selectedId) {
-        const node = findNode(tree, selectedId)
-        if (!node) return
-        if (JSON.stringify(node.spec) !== builderSpecKey || node.name !== name)
-          persistTree(updateNode(tree, selectedId, { spec: builderSpec, name }))
-      } else {
-        const node: CrosstabNode = {
-          id: crypto.randomUUID(),
-          name,
-          kind: 'crosstab',
-          children: [],
-          spec: builderSpec,
-          version: 1,
-        }
-        setSelectedId(node.id)
-        persistTree(insertNode(tree, activeFolderId, node))
-      }
+      const node = findNode(treeRef.current, selectedId)
+      if (!node) return
+      if (
+        JSON.stringify(node.spec) !== builderSpecKey ||
+        node.name !== name ||
+        (node.name_manual ?? true) !== nameManual
+      )
+        persistTree(
+          updateNode(treeRef.current, selectedId, {
+            spec: builderSpec,
+            name,
+            name_manual: nameManual,
+          }),
+        )
     }, 500)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -674,9 +874,358 @@ export function CrosstabView({ meta, onChanged }: Props) {
     if (!node.spec) return
     loadSpec(node.spec)
     setSelectedId(node.id)
-    setTitleDraft(node.name)
+    // Dynamic tables (name_manual false) keep an empty title so the name follows the spec.
+    setTitleDraft(node.name_manual === false ? '' : node.name)
     // New tables should save alongside the one you opened.
     setActiveFolderId(findParentId(tree, node.id, null) ?? null)
+  }
+
+  // Click on a tree item: modifiers build the selection; a single selection opens it.
+  function onNodeClick(e: ReactMouseEvent, node: CrosstabNode) {
+    const next = applyTreeClick(flattenTree(tree, collapsed), treeSel, node.id, {
+      toggle: e.metaKey || e.ctrlKey,
+      range: e.shiftKey,
+    })
+    if (next.ids.length === 0) return
+    setTreeSel(next)
+    setBulkNote(null)
+    if (next.ids.length > 1) {
+      setSelectedId(null)
+      return
+    }
+    const target = findNode(tree, next.ids[0])
+    if (!target) return
+    if (target.kind === 'folder') {
+      setSelectedId(null)
+      setActiveFolderId(target.id)
+    } else if (target.kind === 'driver') selectDriver(target)
+    else if (target.kind === 'segmentation') selectSegmentation(target)
+    else selectCrosstab(target)
+  }
+
+  // ----- Bulk edits across the selected tables -----
+  const bulkSkipped = selAnalyses.length - bulkSpecs.length
+
+  function isGridRowSpec(spec: SavedCrosstabSpec): boolean {
+    if (spec.row.kind !== 'question') return false
+    const q = (meta.questions ?? []).find((x) => x.id === spec.row.ref)
+    return q?.kind === 'grid'
+  }
+
+  // Whether a row/column is numeric per the metadata (approximates the builder's runtime check).
+  function rowAllowsNumeric(row: CrosstabRowSpec): boolean {
+    if (row.kind === 'total') return true
+    if (row.kind === 'variable')
+      return varIsNumeric(meta.variables.find((v) => v.name === row.ref))
+    return numericGrids.some((q) => q.id === row.ref)
+  }
+  function colAllowsNumeric(spec: SavedCrosstabSpec): boolean {
+    if (!spec.column) return !(spec.banner ?? []).length
+    return varIsNumeric(meta.variables.find((v) => v.name === spec.column))
+  }
+
+  // Applies one change to every crosstab in the selection, in a single save.
+  // `only` limits which tables change; the rest are left as they are.
+  function applyBulk(
+    change: (spec: SavedCrosstabSpec) => SavedCrosstabSpec,
+    only?: (spec: SavedCrosstabSpec) => boolean,
+  ): number {
+    let next = tree
+    let applied = 0
+    for (const { node, spec } of bulkSpecs) {
+      if (only && !only(spec)) continue
+      const updated = change(spec)
+      const patch: Partial<CrosstabNode> = { spec: updated }
+      // Dynamic names follow the new spec; manually named tables keep theirs.
+      if (node.name_manual === false) patch.name = specName(updated)
+      next = updateNode(next, node.id, patch)
+      applied += 1
+    }
+    if (applied > 0) persistTree(next)
+    return applied
+  }
+
+  // Mirrors changeRow: a new row resets its own groups, renames, hidden and order.
+  function bulkChangeRow(value: string) {
+    const row = decodeRow(value)
+    if (!row) return
+    const q =
+      row.kind === 'question'
+        ? (meta.questions ?? []).find((x) => x.id === row.ref)
+        : undefined
+    const isGrid = q?.kind === 'grid'
+    const d = categorySettingsFor(defaultsRef.current, categoryKeyForRow(row))
+    applyBulk((spec) => {
+      const base: SavedCrosstabSpec = {
+        ...spec,
+        row,
+        row_groups: d.groups,
+        row_renames: d.renames,
+        row_hidden: d.hidden,
+        row_order: d.order,
+        corr_with: null,
+      }
+      if (!isGrid) return base
+      return {
+        ...base,
+        column: null,
+        banner: [],
+        banner_groups: [],
+        display: { ...spec.display, cell_stats: ['row_pct'] },
+      }
+    })
+    setBulkNote(null)
+  }
+
+  // Mirrors changeColumn. Grid-row and correlation tables keep their own columns.
+  function bulkChangeColumn(value: string) {
+    const d = categorySettingsFor(
+      defaultsRef.current,
+      categoryKeyForColumnValue(value, TOTAL),
+    )
+    const applied = applyBulk(
+      (spec) => {
+        const base: SavedCrosstabSpec = {
+          ...spec,
+          column_groups: d.groups,
+          column_renames: d.renames,
+          column_hidden: d.hidden,
+          column_order: d.order,
+        }
+        if (value === TOTAL) return { ...base, column: null, banner: [], banner_groups: [] }
+        if (value.startsWith('q:'))
+          return {
+            ...base,
+            column: null,
+            banner: [{ variables: [], question: value.slice(2) }],
+            banner_groups: [],
+          }
+        return { ...base, column: value, banner: [], banner_groups: [] }
+      },
+      (spec) => !isGridRowSpec(spec) && !spec.display.cell_stats.includes('correlation'),
+    )
+    const skipped = bulkSpecs.length - applied
+    setBulkNote(
+      skipped > 0
+        ? `Column set on ${applied} table${applied === 1 ? '' : 's'}; ${skipped} grid-row or correlation table${skipped === 1 ? '' : 's'} kept ${skipped === 1 ? 'its' : 'their'} own columns.`
+        : null,
+    )
+  }
+
+  function bulkSetFilter(id: string) {
+    applyBulk((spec) => ({ ...spec, filter_id: id || null }))
+  }
+
+  function bulkSetWeight(id: string) {
+    applyBulk((spec) => ({ ...spec, weight: id || null }))
+  }
+
+  // Tri-state toggle: "all" removes the stat everywhere; otherwise it is added everywhere.
+  function bulkStat(group: StatGroup, key: string, state: StatState) {
+    const adding = state !== 'all'
+    applyBulk((spec) => {
+      const cur = new Set<string>(spec.display[group] as string[])
+      if (adding) cur.add(key)
+      else cur.delete(key)
+      const list = BULK_STAT_ORDER[group].filter((k) => cur.has(k))
+      return {
+        ...spec,
+        display: { ...spec.display, [group]: list } as SavedCrosstabSpec['display'],
+      }
+    })
+  }
+
+  function bulkStatState(group: StatGroup, key: string): StatState {
+    const count = bulkSpecs.filter(({ spec }) =>
+      (spec.display[group] as string[]).includes(key),
+    ).length
+    return statState(count, bulkSpecs.length)
+  }
+
+  function renderBulkStat(
+    group: StatGroup,
+    key: string,
+    label: string,
+    disabled: boolean,
+  ) {
+    const st = bulkStatState(group, key)
+    return (
+      <label
+        key={key}
+        className={disabled ? 'ct-check ct-check-disabled' : 'ct-check'}
+        title={
+          disabled
+            ? 'Not available: some tables have a non-numeric row or column.'
+            : undefined
+        }
+      >
+        <input
+          type="checkbox"
+          disabled={disabled}
+          checked={st === 'all'}
+          ref={(el) => {
+            if (el) el.indeterminate = st === 'some'
+          }}
+          onChange={() => bulkStat(group, key, st)}
+        />
+        {label}
+        {st === 'some' && ' (some tables)'}
+      </label>
+    )
+  }
+
+  function renderBulkPanel() {
+    const rowShared = sharedValue(bulkSpecs.map(({ spec }) => encodeRow(spec.row)))
+    const colShared = sharedValue(bulkSpecs.map(({ spec }) => colSelValue(spec)))
+    const filterShared = sharedValue(bulkSpecs.map(({ spec }) => spec.filter_id ?? ''))
+    const weightShared = sharedValue(bulkSpecs.map(({ spec }) => spec.weight ?? ''))
+    const rowNumOk = bulkSpecs.every(({ spec }) => rowAllowsNumeric(spec.row))
+    const colNumOk = bulkSpecs.every(({ spec }) => colAllowsNumeric(spec))
+    const count = bulkSpecs.length
+    const heading =
+      selectedRoot?.kind === 'folder'
+        ? `Folder “${selectedRoot.name}”: ${count} table${count === 1 ? '' : 's'}`
+        : `${count} table${count === 1 ? '' : 's'} selected`
+
+    if (count === 0)
+      return (
+        <div className="ct-main ct-bulk">
+          <p className="muted">
+            The selection has no crosstabs to edit. Drivers and segmentations are edited one at a time.
+          </p>
+        </div>
+      )
+
+    return (
+      <div className="ct-main ct-bulk">
+        <div className="ct-builder-head">
+          <strong>{heading}</strong>
+          <span className="muted">Changes apply to every table listed.</span>
+          <span className="spacer" />
+          {bulkNote && <span className="muted">{bulkNote}</span>}
+        </div>
+        {bulkSkipped > 0 && (
+          <p className="muted ct-bulk-note">
+            {bulkSkipped} driver or segmentation item{bulkSkipped === 1 ? '' : 's'} in the selection{' '}
+            {bulkSkipped === 1 ? 'is' : 'are'} skipped by bulk edits.
+          </p>
+        )}
+
+        <div className="ct-controls">
+          <label className="field">
+            Row
+            <select
+              value={rowShared.mixed ? MIXED : (rowShared.value ?? '')}
+              onChange={(e) => bulkChangeRow(e.target.value)}
+            >
+              {rowShared.mixed && <option value={MIXED} disabled>(mixed)</option>}
+              <option value="total">Total sample (no row split)</option>
+              {rowChoices.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Column
+            <select
+              value={colShared.mixed ? MIXED : (colShared.value ?? '')}
+              onChange={(e) => bulkChangeColumn(e.target.value)}
+            >
+              {colShared.mixed && <option value={MIXED} disabled>(mixed)</option>}
+              {colShared.value === BULK_ADVANCED && (
+                <option value={BULK_ADVANCED} disabled>Advanced banner</option>
+              )}
+              <option value={TOTAL}>Total sample (no column)</option>
+              {colChoices.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Filter
+            <select
+              value={filterShared.mixed ? MIXED : (filterShared.value ?? '')}
+              onChange={(e) => bulkSetFilter(e.target.value)}
+            >
+              {filterShared.mixed && <option value={MIXED} disabled>(mixed)</option>}
+              <option value="">None (all respondents)</option>
+              {meta.filters.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Weight
+            <select
+              value={weightShared.mixed ? MIXED : (weightShared.value ?? '')}
+              onChange={(e) => bulkSetWeight(e.target.value)}
+            >
+              {weightShared.mixed && <option value={MIXED} disabled>(mixed)</option>}
+              <option value="">Unweighted</option>
+              {weightVars.map((w) => (
+                <option key={w.name} value={w.name}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {colShared.value === BULK_ADVANCED && (
+          <p className="ct-bulk-warn">
+            Choosing a column here replaces the advanced banner on these tables.
+          </p>
+        )}
+
+        <div className="ct-stat-groups">
+          <fieldset className="ct-stat-group">
+            <legend>Cell statistics</legend>
+            {CELL_STATS.filter((s) => s.key !== 'correlation').map((s) =>
+              renderBulkStat('cell_stats', s.key, s.label, false),
+            )}
+          </fieldset>
+          <fieldset className="ct-stat-group">
+            <legend>Summary row</legend>
+            {SUMMARY_ROW_STATS.map((s) =>
+              renderBulkStat(
+                'summary_rows',
+                s.key,
+                s.label,
+                !rowNumOk && NUMERIC_SUMMARY_ROW.has(s.key),
+              ),
+            )}
+          </fieldset>
+          <fieldset className="ct-stat-group">
+            <legend>Summary column</legend>
+            {SUMMARY_COL_STATS.map((s) =>
+              renderBulkStat(
+                'summary_cols',
+                s.key,
+                s.label,
+                !colNumOk && NUMERIC_SUMMARY_COL.has(s.key),
+              ),
+            )}
+          </fieldset>
+        </div>
+        <p className="muted ct-bulk-note">
+          Significance tests and correlation are set per table, not in bulk.
+        </p>
+      </div>
+    )
+  }
+
+  function deleteMessage(nodes: CrosstabNode[]): string {
+    if (nodes.length > 1)
+      return `Delete ${nodes.length} selected items? Folders delete everything in them. This cannot be undone.`
+    const node = nodes[0]
+    if (node.kind !== 'folder') return `Delete "${node.name}"? This cannot be undone.`
+    const n = countAnalyses(node)
+    return `Delete "${node.name}" and everything in it${n > 0 ? ` (${n} table${n === 1 ? '' : 's'})` : ''}? This cannot be undone.`
   }
 
   function selectDriver(node: CrosstabNode) {
@@ -732,41 +1281,38 @@ export function CrosstabView({ meta, onChanged }: Props) {
   function closeTable() {
     setSelectedId(null)
     setTitleDraft('')
+    setTreeSel(NO_SELECTION)
   }
 
-  // Blank builder with the default selections (used by the "+ Table" button).
+  // "+ Table": copy the single selected table (or the last one built, else the
+  // default) into the current folder. It gets a dynamic name until renamed.
   function newCrosstab() {
-    setSelectedId(null)
+    const single = treeSel.ids.length === 1 ? findNode(tree, treeSel.ids[0]) : null
+    const source =
+      single?.kind === 'crosstab' && single.spec
+        ? single.spec
+        : (lastSpecRef.current ?? defaultTableSpec())
+    const parent =
+      single?.kind === 'crosstab'
+        ? (findParentId(tree, single.id, null) ?? null)
+        : activeFolderId
+    const spec = structuredClone(source)
+    const node: CrosstabNode = {
+      id: crypto.randomUUID(),
+      name: specName(spec),
+      kind: 'crosstab',
+      children: [],
+      spec,
+      name_manual: false,
+      version: 1,
+    }
+    persistTree(insertNode(tree, parent, node))
+    setTreeSel({ ids: [node.id], anchor: node.id })
+    setBulkNote(null)
+    setActiveFolderId(parent)
+    loadSpec(spec)
+    setSelectedId(node.id)
     setTitleDraft('')
-    setRowValue('')
-    setColValue(TOTAL)
-    setBannerSegments([])
-    setBannerGroups([])
-    setFilterId('')
-    setWeightId('')
-    setCellStats(new Set<CellStat>(['col_pct']))
-    setSummaryRows(new Set<SummaryRowStat>(['total_count']))
-    setSummaryCols(new Set<SummaryColStat>())
-    setSig(new Set<SigStat>())
-    setRowGroups([])
-    setColumnGroups([])
-    setRowRenames({})
-    setColRenames({})
-    setRowHidden(new Set())
-    setColHidden(new Set())
-    setRowOrderList([])
-    setColOrderList([])
-    setCatHidden(new Set())
-    setCatRenames({})
-    setParentHidden(new Set())
-    setParentRenames({})
-    setSelCats(new Set())
-    setSelRows(new Set())
-    setSelCols(new Set())
-    setSelCells(new Set())
-    setAnchorRow(null)
-    setAnchorCol(null)
-    setHeaderEdit(null)
   }
 
   function newFolder() {
@@ -796,16 +1342,29 @@ export function CrosstabView({ meta, onChanged }: Props) {
   }
 
   function deleteNode(node: CrosstabNode) {
-    setConfirmDelete(node)
+    setPendingDelete([node])
+  }
+
+  function deleteSelected() {
+    const tops = topLevelSelection(tree, treeSel.ids)
+    if (tops.length > 0) setPendingDelete(tops)
   }
 
   function confirmDeleteNode() {
-    const node = confirmDelete
-    if (!node) return
-    persistTree(removeNode(tree, node.id))
-    if (selectedId && findNode([node], selectedId)) newCrosstab()
-    if (activeFolderId && findNode([node], activeFolderId)) setActiveFolderId(null)
-    setConfirmDelete(null)
+    if (!pendingDelete) return
+    const gone = new Set(flattenTree(pendingDelete, new Set()).map((i) => i.id))
+    let next = tree
+    for (const node of pendingDelete) next = removeNode(next, node.id)
+    persistTree(next)
+    if (selectedId && gone.has(selectedId)) {
+      setSelectedId(null)
+      setTitleDraft('')
+    }
+    if (activeFolderId && gone.has(activeFolderId)) setActiveFolderId(null)
+    const ids = treeSel.ids.filter((id) => !gone.has(id))
+    setTreeSel(ids.length ? { ids, anchor: null } : NO_SELECTION)
+    setBulkNote(null)
+    setPendingDelete(null)
   }
 
   // All saved crosstab nodes (flattened) that carry a spec.
@@ -871,7 +1430,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
     const scope = exportChoice
     setExportChoice(null)
     if (!scope) return
-    const include = (id: string) => scope === 'all' || exportSel.has(id)
+    const chosen = new Set(selAnalyses.map((n) => n.id))
+    const include = (id: string) => scope === 'all' || chosen.has(id)
     if (layout === 'folders') {
       doExport(sheetsByFolder(include))
       return
@@ -897,48 +1457,41 @@ export function CrosstabView({ meta, onChanged }: Props) {
   function exportCurrent() {
     const spec = currentSpec()
     if (!spec) return
-    const name =
-      titleDraft.trim() || (rowValue ? rowLabelFor(rowValue) : 'Table')
+    const name = titleDraft.trim() || specName(spec)
     doExport([{ name, tables: [{ name, spec }] }])
   }
 
+  // Duplicate the top-level selected items beside themselves; the copies become
+  // the selection. Dynamic tables keep their name so it keeps tracking the spec.
   function copySelected() {
-    // With no tables ticked, duplicate the highlighted folder (one at a time);
-    // only the folder itself gets "(copy)" appended, children keep their names.
-    if (exportSel.size === 0) {
-      const folder = activeFolderId ? findNode(tree, activeFolderId) : null
-      if (!folder || folder.kind !== 'folder') return
-      const parent = findParentId(tree, folder.id, null) ?? null
-      const copy = {
-        ...duplicateNode(folder, false),
-        name: `${folder.name} (copy)`,
-      }
-      persistTree(insertNode(tree, parent, copy))
-      setActiveFolderId(copy.id)
-      return
-    }
+    const tops = topLevelSelection(tree, treeSel.ids)
+    if (tops.length === 0) return
     let next = tree
-    let created = 0
-    // Duplicate each ticked table into its own parent folder.
-    for (const id of exportSel) {
-      const node = findNode(next, id)
-      if (!node) continue
-      const parent = findParentId(next, id, null) ?? null
-      next = insertNode(next, parent, duplicateNode(node))
-      created += 1
+    const copies: { node: CrosstabNode; parent: string | null }[] = []
+    for (const node of tops) {
+      const parent = findParentId(next, node.id, null) ?? null
+      const copy =
+        node.kind === 'folder'
+          ? { ...duplicateNode(node, false), name: `${node.name} (copy)` }
+          : duplicateNode(node, node.name_manual !== false)
+      next = insertNode(next, parent, copy)
+      copies.push({ node: copy, parent })
     }
-    if (created === 0) return
     persistTree(next)
-    setExportSel(new Set())
-  }
-
-  function toggleExportSel(id: string) {
-    setExportSel((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
+    setBulkNote(null)
+    setTreeSel({
+      ids: copies.map((c) => c.node.id),
+      anchor: copies[copies.length - 1].node.id,
     })
+    const only = copies.length === 1 ? copies[0] : null
+    if (only && only.node.kind === 'crosstab' && only.node.spec) {
+      loadSpec(only.node.spec)
+      setSelectedId(only.node.id)
+      setTitleDraft(only.node.name_manual === false ? '' : only.node.name)
+      setActiveFolderId(only.parent)
+    } else {
+      setSelectedId(null)
+    }
   }
 
   function rowLabelFor(value: string): string {
@@ -1772,15 +2325,13 @@ export function CrosstabView({ meta, onChanged }: Props) {
   // Changing a variable invalidates that dimension's groupings.
   function changeRow(value: string) {
     setRowValue(value)
-    setRowGroups([])
-    setRowRenames({})
-    setRowHidden(new Set())
-    setRowOrderList([])
+    const r = decodeRow(value)
+    // A new variable starts from its shared category settings, if it has any.
+    setRowCategory(categorySettingsFor(defaultsRef.current, r ? categoryKeyForRow(r) : null))
     setSelRows(new Set())
     setAnchorRow(null)
     setCorrWith('')
     // A grid row owns the column axis (its scale): clear banner, default to Row %.
-    const r = decodeRow(value)
     const q =
       r?.kind === 'question'
         ? (meta.questions ?? []).find((x) => x.id === r.ref)
@@ -1795,10 +2346,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
 
   function changeColumn(value: string) {
     setColValue(value)
-    setColumnGroups([])
-    setColRenames({})
-    setColHidden(new Set())
-    setColOrderList([])
+    setColumnCategory(
+      categorySettingsFor(defaultsRef.current, categoryKeyForColumnValue(value, TOTAL)),
+    )
     setSelCols(new Set())
     setAnchorCol(null)
   }
@@ -2444,6 +2994,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
       const classes = [
         'ct-node',
         node.id === selectedId ? 'selected' : '',
+        pickedIds.has(node.id) ? 'picked' : '',
         isFolder && node.id === activeFolderId ? 'active-folder' : '',
         node.id === dragNodeId ? 'dragging' : '',
         drop === 'before' ? 'drop-before' : '',
@@ -2472,13 +3023,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
               {isCollapsed ? '▸' : '▾'}
             </button>
           ) : (
-            <input
-              type="checkbox"
-              className="ct-node-check"
-              checked={exportSel.has(node.id)}
-              onChange={() => toggleExportSel(node.id)}
-              title="Tick to include in Export selected"
-            />
+            <span className="ct-twisty-spacer" aria-hidden="true" />
           )}
           {editingId === node.id ? (
             <input
@@ -2495,20 +3040,12 @@ export function CrosstabView({ meta, onChanged }: Props) {
           ) : (
             <button
               className={isFolder ? 'ct-node-name ct-folder' : 'ct-node-name'}
-              onClick={() =>
-                isFolder
-                  ? setActiveFolderId(node.id)
-                  : node.kind === 'driver'
-                    ? selectDriver(node)
-                    : node.kind === 'segmentation'
-                      ? selectSegmentation(node)
-                      : selectCrosstab(node)
-              }
+              onClick={(e) => onNodeClick(e, node)}
               onDoubleClick={() => startRename(node)}
               title={
                 isFolder
-                  ? 'Click to put new items here; double-click to rename'
-                  : 'Open table; double-click to rename'
+                  ? 'Click to select; Shift/Cmd-click to select more. Double-click to rename'
+                  : 'Click to open; Shift/Cmd-click to select more. Double-click to rename'
               }
             >
               {node.kind === 'driver' && <span className="ct-node-tag">Driver</span>}
@@ -2572,17 +3109,25 @@ export function CrosstabView({ meta, onChanged }: Props) {
           </button>
           <button
             onClick={exportSelected}
-            disabled={exporting || exportSel.size === 0}
-            title="Export the ticked tables to one Excel workbook"
+            disabled={exporting || selAnalyses.length === 0}
+            title="Export the selected tables to one Excel workbook"
           >
-            Export selected{exportSel.size > 0 ? ` (${exportSel.size})` : ''}
+            Export selected{selAnalyses.length > 0 ? ` (${selAnalyses.length})` : ''}
           </button>
           <button
             onClick={copySelected}
-            disabled={exportSel.size === 0 && !activeFolderId}
-            title="Duplicate the ticked tables, or the highlighted folder, into the same place"
+            disabled={treeSel.ids.length === 0}
+            title="Duplicate the selected tables or folders beside themselves"
           >
-            Duplicate selected{exportSel.size > 0 ? ` (${exportSel.size})` : ''}
+            Duplicate selected{treeSel.ids.length > 0 ? ` (${treeSel.ids.length})` : ''}
+          </button>
+          <button
+            className="danger"
+            onClick={deleteSelected}
+            disabled={treeSel.ids.length === 0}
+            title="Delete the selected tables or folders (asks for confirmation)"
+          >
+            Delete selected{treeSel.ids.length > 0 ? ` (${treeSel.ids.length})` : ''}
           </button>
           {exporting && <span className="muted">Exporting…</span>}
         </div>
@@ -2634,6 +3179,15 @@ export function CrosstabView({ meta, onChanged }: Props) {
           onSave={(nm, sp) => saveSegmentationNode(segmentationNode, nm, sp)}
           onChanged={onChanged}
         />
+      ) : bulkMode ? (
+        renderBulkPanel()
+      ) : !selectedNode ? (
+        <div className="ct-main ct-empty">
+          <p className="muted">
+            Select a table to edit it, or click “+ Table” to create one. Shift or ⌘/Ctrl
+            click selects several tables; select a folder to edit every table in it.
+          </p>
+        </div>
       ) : (
       <div className="ct-main">
         <div className="ct-builder-head">
@@ -2641,13 +3195,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
             Title
             <input
               className="cell-input"
-              placeholder={
-                rowValue
-                  ? colValue && colValue !== TOTAL
-                    ? `${rowLabelFor(rowValue)} by ${colLabelFor(colValue)}`
-                    : rowLabelFor(rowValue)
-                  : 'Untitled table'
-              }
+              placeholder={builderSpec ? specName(builderSpec) : 'Untitled table'}
               value={titleDraft}
               onChange={(e) => setTitleDraft(e.target.value)}
             />
@@ -2657,18 +3205,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
               Weighted: {weightVars.find((w) => w.name === weightId)?.label ?? weightId}
             </span>
           )}
-          {selectedNode ? (
-            <>
-              <span className="muted ct-savestate">
-                {dirty ? 'Saving…' : 'All changes saved'}
-              </span>
-              <button onClick={closeTable}>Close</button>
-            </>
-          ) : (
-            builderSpec && (
-              <span className="muted ct-savestate">Saving…</span>
-            )
-          )}
+          <span className="muted ct-savestate">
+            {dirty ? 'Saving…' : 'All changes saved'}
+          </span>
+          <button onClick={closeTable}>Close</button>
           <button
             disabled={!builderSpec || exporting}
             onClick={exportCurrent}
@@ -3769,26 +4309,26 @@ export function CrosstabView({ meta, onChanged }: Props) {
           </div>
         </div>
       )}
-      {confirmDelete && (
-        <div className="modal-backdrop" {...backdrop(() => setConfirmDelete(null))}>
+      {pendingDelete && (
+        <div className="modal-backdrop" {...backdrop(() => setPendingDelete(null))}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3>Delete {confirmDelete.kind === 'folder' ? 'folder' : 'table'}</h3>
+              <h3>
+                {pendingDelete.length === 1
+                  ? `Delete ${pendingDelete[0].kind === 'folder' ? 'folder' : 'table'}`
+                  : `Delete ${pendingDelete.length} items`}
+              </h3>
               <button
                 className="expand"
-                onClick={() => setConfirmDelete(null)}
+                onClick={() => setPendingDelete(null)}
                 aria-label="Close"
               >
                 ✕
               </button>
             </div>
-            <p className="muted">
-              {confirmDelete.kind === 'folder'
-                ? `Delete "${confirmDelete.name}" and everything in it? This cannot be undone.`
-                : `Delete "${confirmDelete.name}"? This cannot be undone.`}
-            </p>
+            <p className="muted">{deleteMessage(pendingDelete)}</p>
             <div className="modal-actions">
-              <button onClick={() => setConfirmDelete(null)}>Cancel</button>
+              <button onClick={() => setPendingDelete(null)}>Cancel</button>
               <button className="danger" onClick={confirmDeleteNode}>
                 Delete
               </button>

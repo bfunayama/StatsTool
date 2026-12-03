@@ -318,6 +318,8 @@ class DatasetMeta(BaseModel):
     questions: list["Question"] = Field(default_factory=list)
     filters: list["Filter"] = Field(default_factory=list)
     crosstabs: list["CrosstabNode"] = Field(default_factory=list)
+    # Keyed "v:<variable>" or "q:<question id>"; see CategorySettings.
+    category_defaults: dict[str, "CategorySettings"] = Field(default_factory=dict)
 
 
 class DatasetSummary(BaseModel):
@@ -694,6 +696,16 @@ class CrosstabGroup(BaseModel):
     mode: Literal["net", "merge"]
 
 
+class CategorySettings(BaseModel):
+    """Category settings shared by every table that uses the same variable (or
+    Pick-Any question) as a row or column."""
+
+    groups: list[CrosstabGroup] = Field(default_factory=list)
+    renames: dict[str, str] = Field(default_factory=dict)
+    hidden: list[str] = Field(default_factory=list)
+    order: list[str] = Field(default_factory=list)
+
+
 class CrosstabRequest(BaseModel):
     """Request a crosstab of one row source against one column variable."""
 
@@ -948,12 +960,17 @@ class CrosstabNode(BaseModel):
     driver: DriverSpec | None = None
     segmentation: SegmentationSpec | None = None
     version: int = 1
+    # True once the user has typed a table name. Unset or false means the name
+    # follows the row/column selections.
+    name_manual: bool | None = None
 
 
 class CrosstabsUpdate(BaseModel):
     """Payload for saving the dataset's saved-crosstab tree."""
 
     crosstabs: list[CrosstabNode]
+    # Omitted (None) leaves the stored category defaults unchanged.
+    category_defaults: dict[str, CategorySettings] | None = None
 
 
 class ExportTable(BaseModel):

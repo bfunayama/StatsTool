@@ -1,6 +1,4 @@
 .app {
-  max-width: 1200px;
-  margin: 0 auto;
   padding: 1rem 1.5rem 3rem;
 }
 
@@ -70,6 +68,7 @@ select {
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   margin-bottom: 1rem;
@@ -463,6 +462,10 @@ select {
 }
 .ct-node.selected {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
+  outline: 1px solid var(--accent);
+}
+.ct-node.picked {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 .ct-node.active-folder {
   outline: 1px dashed var(--accent);
@@ -574,8 +577,33 @@ select {
   min-width: 18rem;
 }
 
+@media (max-width: 900px) {
+  .ct-layout {
+    flex-direction: column;
+  }
+  .ct-tree {
+    max-width: 100%;
+  }
+  .ct-resizer {
+    display: none;
+  }
+  .ct-main {
+    width: 100%;
+  }
+  .ct-builder-head {
+    flex-wrap: wrap;
+  }
+  .ct-title-field {
+    max-width: 100%;
+  }
+  .ct-title-field .cell-input {
+    min-width: 0;
+  }
+}
+
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 1rem;
@@ -620,6 +648,32 @@ table.grid tbody tr:nth-child(even) {
 
 table.vars td {
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+table.vars {
+  table-layout: fixed;
+  min-width: 760px;
+}
+table.vars .cell-input {
+  box-sizing: border-box;
+}
+table.vars select {
+  max-width: 100%;
+}
+.var-column-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.var-column-resizer:hover,
+.var-column-resizer:focus-visible {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  outline: 2px solid var(--accent);
 }
 .var-name {
   font-family: ui-monospace, Consolas, monospace;
@@ -797,9 +851,31 @@ button.danger:hover:not(:disabled) {
 .ct-tree-export button {
   font-size: 0.8rem;
 }
-.ct-node-check {
-  margin: 0 0.15rem 0 0.1rem;
-  flex: none;
+.ct-twisty-spacer {
+  flex: 0 0 1.1rem;
+  min-width: 1.1rem;
+}
+.ct-empty {
+  padding: 1rem;
+}
+.ct-bulk-note {
+  margin: 0.25rem 0;
+}
+.ct-bulk-warn {
+  margin: 0.25rem 0;
+  color: #b45309;
+}
+.ct-stat-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.ct-stat-group {
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border, #ccc);
+  border-radius: 6px;
 }
 .sig-compare {
   margin: 0.25rem 0 0.75rem;

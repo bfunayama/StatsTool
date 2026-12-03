@@ -169,6 +169,16 @@ export interface DatasetMeta {
   questions: Question[]
   filters: Filter[]
   crosstabs: CrosstabNode[]
+  category_defaults?: Record<string, CategorySettings>
+}
+
+// Category settings shared across tables that use the same variable (or
+// Pick-Any question) on a dimension. Keys: "v:<variable>" or "q:<question id>".
+export interface CategorySettings {
+  groups: CrosstabGroup[]
+  renames: Record<string, string>
+  hidden: string[]
+  order: string[]
 }
 
 export type Operator =
@@ -437,6 +447,7 @@ export interface CrosstabNode {
   driver?: DriverSpec | null
   segmentation?: SegmentationSpec | null
   version: number
+  name_manual?: boolean | null
 }
 
 async function handle<T>(res: Response): Promise<T> {
@@ -742,11 +753,15 @@ export function previewWeight(
 export function saveCrosstabs(
   id: string,
   crosstabs: CrosstabNode[],
+  categoryDefaults?: Record<string, CategorySettings>,
 ): Promise<DatasetMeta> {
+  const body: { crosstabs: CrosstabNode[]; category_defaults?: Record<string, CategorySettings> } =
+    { crosstabs }
+  if (categoryDefaults !== undefined) body.category_defaults = categoryDefaults
   return fetch(`/api/datasets/${id}/crosstabs`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ crosstabs }),
+    body: JSON.stringify(body),
   }).then(handle<DatasetMeta>)
 }
 
