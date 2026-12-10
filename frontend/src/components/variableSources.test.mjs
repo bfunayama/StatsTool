@@ -9,7 +9,7 @@ const variable = (name, changes = {}) => ({
 
 test('raw variables have no sources and copies and recodes expose their source', () => {
   deepStrictEqual(derivedSources(variable('raw')), [])
-  for (const recode of [null, {kind: 'band', bands: []}, {kind: 'binary'}, {kind: 'compact_select'}, {kind: 'code_one'}, {kind: 'code_any'}]) {
+  for (const recode of [null, {kind: 'band', bands: []}, {kind: 'binary'}, {kind: 'compact_select'}, {kind: 'code_one'}, {kind: 'code_any'}, {kind: 'value_map'}]) {
     deepStrictEqual(derivedSources(variable('derived', {source_name: 'raw', recode})), ['raw'])
   }
 })

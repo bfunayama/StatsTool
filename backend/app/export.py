@@ -85,6 +85,10 @@ def _request_from_spec(spec: SavedCrosstabSpec) -> CrosstabRequest:
         column_groups=spec.column_groups,
         correlation=spec.correlation,
         corr_with=spec.corr_with,
+        row_removed=spec.row_removed,
+        column_removed=spec.column_removed,
+        banner_cat_removed=spec.banner_cat_removed,
+        banner_parent_removed=spec.banner_parent_removed,
     )
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { WeightDialog } from './WeightDialog'
+import { ValueMapDialog } from './ValueMapDialog'
 import { CountDialog } from './CountDialog'
 import { RuleDialog } from './RuleDialog'
 import {
@@ -30,6 +31,7 @@ import {
   type QuestionKind,
   type Recode,
   type ValueAttribute,
+  type ValueMapRecode,
   type Variable,
   type VariableType,
 } from '../api'
@@ -88,6 +90,7 @@ export function VariableEditor({ meta, onChanged }: Props) {
   const [bandFor, setBandFor] = useState<Variable | null>(null)
   const [binaryFor, setBinaryFor] = useState<Variable | null>(null)
   const [pickAnyFor, setPickAnyFor] = useState<Variable | null>(null)
+  const [valuesFor, setValuesFor] = useState<Variable | null>(null)
   const [combineOpen, setCombineOpen] = useState(false)
   const [newVarOpen, setNewVarOpen] = useState(false)
   const [countOpen, setCountOpen] = useState(false)
@@ -563,6 +566,7 @@ export function VariableEditor({ meta, onChanged }: Props) {
                   onCopy={() => run(() => copyVariable(meta.id, v.name))}
                   onBand={() => openWithFlush(() => setBandFor(v))}
                   onBinary={() => openWithFlush(() => setBinaryFor(v))}
+                  onEditValues={() => openWithFlush(() => setValuesFor(v))}
                   onPickAny={() => openWithFlush(() => setPickAnyFor(v))}
                   onEditWeight={() =>
                     openWithFlush(() => setWeightDialog({ initial: v }))
@@ -608,6 +612,17 @@ export function VariableEditor({ meta, onChanged }: Props) {
           onClose={() => setBinaryFor(null)}
           onCreated={(m) => {
             setBinaryFor(null)
+            onChanged(m)
+          }}
+        />
+      )}
+      {valuesFor && (
+        <ValueMapDialog
+          datasetId={meta.id}
+          variable={valuesFor}
+          onClose={() => setValuesFor(null)}
+          onCreated={(m) => {
+            setValuesFor(null)
             onChanged(m)
           }}
         />
@@ -733,6 +748,7 @@ interface RowProps {
   onCopy: () => void
   onBand: () => void
   onBinary: () => void
+  onEditValues: () => void
   onPickAny: () => void
   onEditWeight: () => void
   onEditCodes?: () => void
@@ -949,6 +965,7 @@ function VariableRow({
   onCopy,
   onBand,
   onBinary,
+  onEditValues,
   onPickAny,
   onEditWeight,
   onEditCodes,
@@ -1031,6 +1048,12 @@ function VariableRow({
                     Edit codes…
                   </button>
                 )}
+                {(isNumeric || isCategorical) &&
+                  (!variable.recode || variable.recode.kind === 'value_map') && (
+                    <button onClick={onEditValues} disabled={dirty} title={disabledTitle}>
+                      Edit values…
+                    </button>
+                  )}
                 {isNumeric && (
                   <button onClick={onBand} disabled={dirty} title={disabledTitle}>
                     Band…
@@ -1081,6 +1104,8 @@ function VariableRow({
                 recode={variable.recode}
                 onRecode={onRecode}
               />
+            ) : variable.recode.kind === 'value_map' ? (
+              <ValueMapSummary recode={variable.recode} />
             ) : variable.values.length > 0 ? (
               <ValueAttributesEditor variable={variable} onValuePatch={onValuePatch} />
             ) : (
@@ -1091,6 +1116,39 @@ function VariableRow({
         </tr>
       )}
     </>
+  )
+}
+
+// Read-only view of a relabelled variable's categories; edited via Edit values….
+function ValueMapSummary({ recode }: { recode: ValueMapRecode }) {
+  return (
+    <div className="values-editor">
+      <p className="muted">
+        Relabelled from source values. Values not listed are missing. Use Edit values… to
+        change the labels.
+      </p>
+      <table className="grid values" style={{ maxWidth: '30rem' }}>
+        <thead>
+          <tr>
+            <th>Label</th>
+            <th>Source values</th>
+          </tr>
+        </thead>
+        <tbody>
+          {recode.categories.map((label) => (
+            <tr key={label}>
+              <td>{label}</td>
+              <td className="muted">
+                {Object.entries(recode.assignments)
+                  .filter(([, l]) => l === label)
+                  .map(([v]) => v)
+                  .join(', ')}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -1218,7 +1276,7 @@ function RawValuesView({
     <div className="values-editor">
       <p className="muted">
         Distinct values found in this variable (read-only). This variable has no
-        value labels — copy it and add labels, or band it, to relabel.
+        value labels — use Edit values… to relabel it, or Band… for numeric variables.
       </p>
       {state === 'loading' ? (
         <p className="muted">Loading values…</p>

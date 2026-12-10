@@ -110,6 +110,14 @@ Weighted bases are sums of respondent weights, not actual respondent counts.
   grid-row tables when changing the Column.
 - **+ Table** copies the selected table (or the last one opened) into the active
   folder and selects the copy.
+- Right-click a row or column header (or a banner column) to **Rename**, **Hide**,
+  or **Remove** it. Remove hides the item and rebases the table on the visible
+  respondents: removed rows drop out of column bases, and removed columns drop out of
+  row and table bases. Unhide (from the menu or the hidden-items chip) restores it.
+  Hide alone changes only the display. Grid tables rebase on items (an answered item
+  leaves every base) and on scale points (a respondent who gave a removed point to any
+  item leaves every base). Correlation tables have no shared base, and the Total row or
+  column would remove every respondent, so **Remove** is unavailable for those; use Hide.
 - A new table is named "[ROW] by [COLUMN]" and follows its Row and Column. Typing a
   title makes the name fixed. Tables saved before this change keep their names.
 - Category settings for a variable (groups, renames, hidden categories, and order)
@@ -124,6 +132,15 @@ Expand a derived variable with **View** or the expand arrow to see a source
 footnote beneath its values. It lists only the original source variable names
 and labels, tracing through intermediate derived inputs and removing duplicates.
 Derived grouped variables show the same footnote beneath their member list.
+
+### Relabelling values
+
+Use **Edit values…** on a categorical or numeric variable to create a new
+categorical variable from its values. Give each source value a label, and give
+several values the same label to merge them (for example, 1–3 as "Disagree").
+A blank label treats those values as missing. The original variable is left
+unchanged. The new variable is derived, so its footnote lists the source variable.
+Re-open **Edit values…** on a relabelled variable to change its labels.
 Segmentation source indicators are recorded when saving a membership variable;
 older variables use their linked saved segmentation where available, or explicitly
 show that the source variables were not recorded.

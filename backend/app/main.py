@@ -74,6 +74,8 @@ from .models import (
     SegmentRecode,
     TextCodeRequest,
     ValueAttribute,
+    ValueMapRecode,
+    ValueMapRequest,
     Variable,
     VariablesUpdate,
     VariableType,
@@ -591,6 +593,52 @@ def text_code(dataset_id: str, payload: TextCodeRequest) -> DatasetMeta:
     return meta
 
 
+@app.post("/api/datasets/{dataset_id}/variables/value-map", response_model=DatasetMeta)
+def value_map(dataset_id: str, payload: ValueMapRequest) -> DatasetMeta:
+    """Create (or re-save in place) a variable that relabels a source variable's values."""
+    meta, _df = _load(dataset_id)
+    src = _require_variable(meta, payload.source_variable)
+    cats = [c for c in payload.categories if c.label.strip()]
+    if not cats:
+        raise HTTPException(status_code=400, detail="Label at least one value.")
+    labels = [c.label.strip() for c in cats]
+    if len(set(labels)) != len(labels):
+        raise HTTPException(status_code=400, detail="Category names must be unique.")
+    assignments = {value: c.label.strip() for c in cats for value in c.values}
+    values = [
+        ValueAttribute(source_value=lbl, value=float(i + 1), label=lbl)
+        for i, lbl in enumerate(labels)
+    ]
+    label = payload.new_label.strip() or src.label
+    recode = ValueMapRecode(categories=labels, assignments=assignments)
+
+    target = (
+        next((v for v in meta.variables if v.name == payload.replace), None)
+        if payload.replace
+        else None
+    )
+    if target is not None and isinstance(target.recode, ValueMapRecode):
+        target.label = label
+        target.type = VariableType.categorical
+        target.source_name = src.name
+        target.values = values
+        target.recode = recode
+    else:
+        existing = {v.name for v in meta.variables}
+        meta.variables.append(
+            Variable(
+                name=compute.unique_name(label, existing),
+                label=label,
+                type=VariableType.categorical,
+                source_name=src.name,
+                values=values,
+                recode=recode,
+            )
+        )
+    storage.save_meta(meta)
+    return meta
+
+
 @app.post("/api/datasets/{dataset_id}/variables/count", response_model=DatasetMeta)
 def count_variable(dataset_id: str, payload: CountRequest) -> DatasetMeta:
     """Create a numeric 'count across columns' variable."""
@@ -989,6 +1037,24 @@ def distinct_variable(dataset_id: str, name: str) -> DistinctResponse:
     if order is not None:
         rank = {label: i for i, label in enumerate(order)}
         pairs.sort(key=lambda p: (rank.get(p[0], len(order)), p[0]))
+    return DistinctResponse(
+        values=[DistinctValue(value=v, count=c) for v, c in pairs],
+        numeric=numeric,
+        min=vmin,
+        max=vmax,
+    )
+
+
+@app.get(
+    "/api/datasets/{dataset_id}/variables/{name}/source-values",
+    response_model=DistinctResponse,
+)
+def source_values(dataset_id: str, name: str) -> DistinctResponse:
+    """Distinct values a relabelled copy of this variable reads (its value-map keys)."""
+    meta, df = _load(dataset_id)
+    _require_variable(meta, name)
+    series = compute.source_series(df, compute.build_index(meta.variables), name)
+    pairs, numeric, vmin, vmax = compute.distinct_values(series)
     return DistinctResponse(
         values=[DistinctValue(value=v, count=c) for v, c in pairs],
         numeric=numeric,

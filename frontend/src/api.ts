@@ -64,6 +64,13 @@ export interface CountRecode {
   values: string[]
 }
 
+// Relabelled copy of a numeric/categorical variable: source value -> label.
+export interface ValueMapRecode {
+  kind: 'value_map'
+  categories: string[]
+  assignments: Record<string, string>
+}
+
 export interface Rule {
   conditions: Condition[]
   label: string
@@ -94,6 +101,7 @@ export type Recode =
   | CountRecode
   | RulesRecode
   | SegmentRecode
+  | ValueMapRecode
 
 export interface WeightCell {
   values: string[]
@@ -339,6 +347,11 @@ export interface SavedCrosstabSpec {
   column_order?: string[]
   correlation?: boolean
   corr_with?: string | null
+  // Subsets of the *_hidden lists that also rebase out of the bases.
+  row_removed?: string[]
+  column_removed?: string[]
+  banner_cat_removed?: string[]
+  banner_parent_removed?: string[]
 }
 
 export interface DriverSpec {
@@ -665,6 +678,10 @@ export function runCrosstab(
     columnGroups?: CrosstabGroup[]
     correlation?: boolean
     corrWith?: string | null
+    rowRemoved?: string[]
+    columnRemoved?: string[]
+    bannerCatRemoved?: string[]
+    bannerParentRemoved?: string[]
   },
 ): Promise<CrosstabResponse> {
   return postJson(`/api/datasets/${id}/crosstab`, {
@@ -678,6 +695,10 @@ export function runCrosstab(
     column_groups: req.columnGroups ?? [],
     correlation: req.correlation ?? false,
     corr_with: req.corrWith ?? null,
+    row_removed: req.rowRemoved ?? [],
+    column_removed: req.columnRemoved ?? [],
+    banner_cat_removed: req.bannerCatRemoved ?? [],
+    banner_parent_removed: req.bannerParentRemoved ?? [],
   })
 }
 
@@ -817,6 +838,30 @@ export function getDistinct(
   return fetch(
     `/api/datasets/${id}/variables/${encodeURIComponent(variable)}/distinct`,
   ).then(handle<DistinctResponse>)
+}
+
+export function getSourceValues(
+  id: string,
+  variable: string,
+): Promise<DistinctResponse> {
+  return fetch(
+    `/api/datasets/${id}/variables/${encodeURIComponent(variable)}/source-values`,
+  ).then(handle<DistinctResponse>)
+}
+
+export function createValueMap(
+  id: string,
+  payload: {
+    source_variable: string
+    new_label: string
+    categories: { label: string; values: string[] }[]
+    replace?: string | null
+  },
+): Promise<DatasetMeta> {
+  return postJson(`/api/datasets/${id}/variables/value-map`, {
+    ...payload,
+    replace: payload.replace ?? null,
+  })
 }
 
 export function copyVariable(

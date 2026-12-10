@@ -15,6 +15,7 @@ import pandas as pd
 
 from . import compute, filters as filtering
 from .models import (
+    BannerSegment,
     CrosstabCell,
     CrosstabColumn,
     CrosstabGroup,
@@ -95,7 +96,14 @@ def compute_crosstab(
     if request.row.kind == "question":
         grid_q = next((q for q in meta.questions if q.id == request.row.ref), None)
         if grid_q is not None and grid_q.kind is QuestionKind.grid:
-            return _grid_response(df, index, grid_q, weights)
+            return _grid_response(
+                df,
+                index,
+                grid_q,
+                weights,
+                removed_items=set(request.row_removed),
+                removed_cats=set(request.column_removed),
+            )
 
     # Banner columns (side-by-side segments, optionally two levels deep).
     banner, col_top, col_group, col_seg, col_full_base = _build_banner(
@@ -143,6 +151,9 @@ def compute_crosstab(
         row_kind = "variable"
     rows = _apply_groups(rows, request.row_groups, df.index)
 
+    removed_rows = [lbl in set(request.row_removed) for lbl, _m, _v in rows]
+    removed_cols = _removed_columns(request, banner, col_seg, col_group)
+
     return _assemble(
         df.index,
         banner,
@@ -154,20 +165,59 @@ def compute_crosstab(
         row_valid,
         row_kind,
         weights,
+        removed_rows=removed_rows,
+        removed_cols=removed_cols,
     )
 
 
+def _is_advanced_banner(banner: list[BannerSegment]) -> bool:
+    """Mirrors the table builder: a lone Pick-Any question segment is the simple
+    Column picker, anything else is the advanced banner."""
+    if len(banner) != 1:
+        return len(banner) > 1
+    return bool(banner[0].variables) or banner[0].question is None
+
+
+def _removed_columns(
+    request: CrosstabRequest,
+    banner: list[tuple[str, pd.Series, float | None]],
+    col_seg: list[int],
+    col_group: list[str],
+) -> list[bool]:
+    """Which banner columns the user removed (their respondents rebase out)."""
+    if _is_advanced_banner(request.banner):
+        cats = set(request.banner_cat_removed)
+        parents = set(request.banner_parent_removed)
+        return [
+            f"{seg}{_GROUP_SEP}{label}" in cats or group in parents
+            for (label, _m, _v), seg, group in zip(banner, col_seg, col_group)
+        ]
+    removed = set(request.column_removed)
+    return [label in removed for label, _m, _v in banner]
+
+
 def _grid_response(
-    df: pd.DataFrame, index, question, weights: pd.Series | None
+    df: pd.DataFrame,
+    index,
+    question,
+    weights: pd.Series | None,
+    removed_items: set[str] | None = None,
+    removed_cats: set[str] | None = None,
 ) -> CrosstabResponse:
     """A grid question as a 2-D table: rows = items, columns = the shared scale.
 
     Cell[item][scale] counts respondents who gave that scale answer for the item;
     Row % (count / item base) is the natural reading. A per-item mean is available
     as a summary column when the scale is numeric.
+
+    Removal rebases like the normal table: respondents who answered a removed item
+    leave every base, and respondents who gave a removed scale point to any item
+    leave every base. Cell counts are not changed.
     """
     idx = df.index
     weighted = weights is not None
+    gone_items = removed_items or set()
+    gone_cats = removed_cats or set()
 
     def wsum(mask: pd.Series) -> float:
         return float(weights[mask].sum()) if weighted else float(int(mask.sum()))
@@ -180,11 +230,9 @@ def _grid_response(
         else [None] * len(scale)
     )
 
-    cells: list[list[CrosstabCell]] = []
-    row_base: list[float] = []
-    row_eff_base: list[float | None] = []
-    row_count: list[float] = []
+    item_series: list[tuple[str, pd.Series, pd.Series]] = []
     answered_any = pd.Series(False, index=idx)
+    removed_item_resp = pd.Series(False, index=idx)
     for item in question.items:
         member = index.get(item.column)
         series = (
@@ -194,15 +242,35 @@ def _grid_response(
         )
         answered = series.notna()
         answered_any = answered_any | answered
+        if item.label in gone_items:
+            removed_item_resp = removed_item_resp | answered
+        item_series.append((item.label, series, answered))
+
+    removed_cat_resp = pd.Series(False, index=idx)
+    for cat in scale:
+        if cat not in gone_cats:
+            continue
+        for _label, series, _answered in item_series:
+            removed_cat_resp = removed_cat_resp | (series == cat).fillna(False).astype(bool)
+
+    row_vis = answered_any & ~removed_item_resp
+    valid = row_vis & ~removed_cat_resp
+
+    cells: list[list[CrosstabCell]] = []
+    row_base: list[float] = []
+    row_eff_base: list[float | None] = []
+    row_count: list[float] = []
+    for _label, series, answered in item_series:
         cells.append([CrosstabCell(count=wsum(series == cat)) for cat in scale])
-        row_base.append(wsum(answered))
-        row_count.append(float(int(answered.sum())))
+        row_mask = valid & answered
+        row_base.append(wsum(row_mask))
+        row_count.append(float(int(row_mask.sum())))
         row_eff_base.append(
-            compute.effective_n(weights[answered]) if weighted else None
+            compute.effective_n(weights[row_mask]) if weighted else None
         )
 
-    total_base = wsum(answered_any)
-    total_eff = compute.effective_n(weights[answered_any]) if weighted else None
+    total_base = wsum(valid)
+    total_eff = compute.effective_n(weights[valid]) if weighted else None
     # Scale columns share the grid base; Row % is the natural per-item reading.
     columns = [
         CrosstabColumn(
@@ -572,6 +640,8 @@ def _assemble(
     row_valid: pd.Series,
     row_kind: str,
     weights: pd.Series | None,
+    removed_rows: list[bool] | None = None,
+    removed_cols: list[bool] | None = None,
 ) -> CrosstabResponse:
     weighted = weights is not None
 
@@ -582,15 +652,28 @@ def _assemble(
     def n_of(mask: pd.Series) -> float:
         return compute.effective_n(weights[mask]) if weighted else float(int(mask.sum()))
 
+    # Rebase: respondents in a removed row leave every column base, and
+    # respondents in a removed column leave the row bases and table base.
+    removed_row_resp = pd.Series(False, index=index)
+    for (_l, m, _v), gone in zip(rows, removed_rows or [False] * len(rows)):
+        if gone:
+            removed_row_resp = removed_row_resp | m
+    removed_col_resp = pd.Series(False, index=index)
+    for (_l, m, _v), gone in zip(banner, removed_cols or [False] * len(banner)):
+        if gone:
+            removed_col_resp = removed_col_resp | (m & row_valid)
+    row_vis = row_valid & ~removed_row_resp
+
     # A column's base mask: its own respondents, or the whole valid sample for
     # pick-any (full-base) columns. ``valid`` (table base) unions these.
     col_base_masks = [
-        (row_valid if col_full_base[ci] else (mask & row_valid))
+        (row_vis if col_full_base[ci] else (mask & row_vis))
         for ci, (_label, mask, _value) in enumerate(banner)
     ]
     valid = pd.Series(False, index=index)
     for bm in col_base_masks:
         valid = valid | bm
+    valid = valid & ~removed_col_resp
 
     columns: list[CrosstabColumn] = []
     col_valids: list[pd.Series] = []

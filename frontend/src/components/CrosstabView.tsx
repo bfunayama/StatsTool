@@ -289,6 +289,10 @@ function defaultTableSpec(): SavedCrosstabSpec {
     column_renames: {},
     row_hidden: [],
     column_hidden: [],
+    row_removed: [],
+    column_removed: [],
+    banner_cat_removed: [],
+    banner_parent_removed: [],
     row_order: [],
     column_order: [],
     correlation: false,
@@ -422,8 +426,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [bannerGroups, setBannerGroups] = useState<BannerColumnGroup[]>([])
   const [selCats, setSelCats] = useState<Set<string>>(new Set())
   const [catHidden, setCatHidden] = useState<Set<string>>(new Set())
+  const [catRemoved, setCatRemoved] = useState<Set<string>>(new Set())
   const [catRenames, setCatRenames] = useState<Record<string, string>>({})
   const [parentHidden, setParentHidden] = useState<Set<string>>(new Set())
+  const [parentRemoved, setParentRemoved] = useState<Set<string>>(new Set())
   const [parentRenames, setParentRenames] = useState<Record<string, string>>({})
   const [advMenu, setAdvMenu] = useState<{
     x: number
@@ -484,6 +490,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [colRenames, setColRenames] = useState<Record<string, string>>({})
   const [rowHidden, setRowHidden] = useState<Set<string>>(new Set())
   const [colHidden, setColHidden] = useState<Set<string>>(new Set())
+  // Removed items are also hidden; they additionally rebase out of the bases.
+  const [rowRemoved, setRowRemoved] = useState<Set<string>>(new Set())
+  const [colRemoved, setColRemoved] = useState<Set<string>>(new Set())
   // Display-only reorder: labels in chosen order (others keep natural order).
   const [rowOrderList, setRowOrderList] = useState<string[]>([])
   const [colOrderList, setColOrderList] = useState<string[]>([])
@@ -663,10 +672,14 @@ export function CrosstabView({ meta, onChanged }: Props) {
       column_renames: colRenames,
       row_hidden: [...rowHidden],
       column_hidden: [...colHidden],
+      row_removed: [...rowRemoved],
+      column_removed: [...colRemoved],
       banner_cat_renames: catRenames,
       banner_cat_hidden: [...catHidden],
+      banner_cat_removed: [...catRemoved],
       banner_parent_renames: parentRenames,
       banner_parent_hidden: [...parentHidden],
+      banner_parent_removed: [...parentRemoved],
       row_order: rowOrderList,
       column_order: colOrderList,
       correlation: correlationOn,
@@ -706,10 +719,14 @@ export function CrosstabView({ meta, onChanged }: Props) {
     setColRenames(spec.column_renames ?? {})
     setRowHidden(new Set(spec.row_hidden ?? []))
     setColHidden(new Set(spec.column_hidden ?? []))
+    setRowRemoved(new Set(spec.row_removed ?? []))
+    setColRemoved(new Set(spec.column_removed ?? []))
     setCatRenames(spec.banner_cat_renames ?? {})
     setCatHidden(new Set(spec.banner_cat_hidden ?? []))
+    setCatRemoved(new Set(spec.banner_cat_removed ?? []))
     setParentRenames(spec.banner_parent_renames ?? {})
     setParentHidden(new Set(spec.banner_parent_hidden ?? []))
+    setParentRemoved(new Set(spec.banner_parent_removed ?? []))
     setRowOrderList(spec.row_order ?? [])
     setColOrderList(spec.column_order ?? [])
     setCorrWith(spec.corr_with ?? '')
@@ -1511,6 +1528,14 @@ export function CrosstabView({ meta, onChanged }: Props) {
     return meta.variables.find((v) => v.name === name)?.label ?? name
   }
 
+  // Removal changes the numbers, so it is part of the fetch key.
+  const removedKey = JSON.stringify([
+    [...rowRemoved],
+    [...colRemoved],
+    [...catRemoved],
+    [...parentRemoved],
+  ])
+
   useEffect(() => {
     const row = decodeRow(rowValue)
     if (!row || !hasColumn) {
@@ -1539,6 +1564,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
       columnGroups: advancedBanner ? [] : columnGroups,
       correlation: correlationOn,
       corrWith: corrTarget,
+      rowRemoved: [...rowRemoved],
+      columnRemoved: [...colRemoved],
+      bannerCatRemoved: [...catRemoved],
+      bannerParentRemoved: [...parentRemoved],
     })
       .then((res) => {
         if (!ignore) setResult(res)
@@ -1555,7 +1584,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
     return () => {
       ignore = true
     }
-  }, [meta.id, rowValue, colValue, bannerKey, bannerGroupsKey, filterId, weightId, rowGroups, columnGroups, correlationOn, corrWith, corrTarget, corrNeedsColumn])
+  }, [meta.id, rowValue, colValue, bannerKey, bannerGroupsKey, filterId, weightId, rowGroups, columnGroups, correlationOn, corrWith, corrTarget, corrNeedsColumn, removedKey])
 
   // A new/rebuilt table invalidates any cell selection (indices shift).
   useEffect(() => {
@@ -2316,6 +2345,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
     setColRenames(rowRenames)
     setRowHidden(colHidden)
     setColHidden(rowHidden)
+    setRowRemoved(colRemoved)
+    setColRemoved(rowRemoved)
     setRowOrderList(colOrderList)
     setColOrderList(rowOrderList)
     setSelRows(new Set())
@@ -2494,8 +2525,22 @@ export function CrosstabView({ meta, onChanged }: Props) {
   function hideParent(group: string) {
     setParentHidden((prev) => new Set(prev).add(group))
   }
+  // Remove = hide + rebase out of the bases.
+  function removeCat(key: string) {
+    setCatHidden((prev) => new Set(prev).add(key))
+    setCatRemoved((prev) => new Set(prev).add(key))
+  }
+  function removeParent(group: string) {
+    setParentHidden((prev) => new Set(prev).add(group))
+    setParentRemoved((prev) => new Set(prev).add(group))
+  }
   function unhideCat(key: string) {
     setCatHidden((prev) => {
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
+    setCatRemoved((prev) => {
       const next = new Set(prev)
       next.delete(key)
       return next
@@ -2507,6 +2552,30 @@ export function CrosstabView({ meta, onChanged }: Props) {
       next.delete(group)
       return next
     })
+    setParentRemoved((prev) => {
+      const next = new Set(prev)
+      next.delete(group)
+      return next
+    })
+  }
+  function removeCats(keys: string[]) {
+    setCatHidden((prev) => new Set([...prev, ...keys]))
+    setCatRemoved((prev) => new Set([...prev, ...keys]))
+  }
+  function unhideCats(keys: string[]) {
+    const drop = (prev: Set<string>) => {
+      const next = new Set(prev)
+      keys.forEach((k) => next.delete(k))
+      return next
+    }
+    setCatHidden(drop)
+    setCatRemoved(drop)
+  }
+  function unhideAllBanner() {
+    setCatHidden(new Set())
+    setCatRemoved(new Set())
+    setParentHidden(new Set())
+    setParentRemoved(new Set())
   }
 
   function startAdvEdit(kind: 'leaf' | 'parent', key: string, current: string) {
@@ -2834,6 +2903,23 @@ export function CrosstabView({ meta, onChanged }: Props) {
     clearSel(dim)
   }
 
+  // Remove the given headers: hidden, and rebased out of the bases.
+  function removeLabels(dim: 'row' | 'col', labels: string[]) {
+    if (dim === 'row') {
+      setRowHidden(new Set([...rowHidden, ...labels]))
+      setRowRemoved(new Set([...rowRemoved, ...labels]))
+    } else {
+      setColHidden(new Set([...colHidden, ...labels]))
+      setColRemoved(new Set([...colRemoved, ...labels]))
+    }
+  }
+
+  // Remove every selected header at once, then drop the selection.
+  function removeSelected(dim: 'row' | 'col') {
+    removeLabels(dim, [...(dim === 'row' ? selRows : selCols)])
+    clearSel(dim)
+  }
+
   // Right-click a header: if it isn't in the selection, select just it first.
   function openHeaderMenu(dim: 'row' | 'col', label: string, e: ReactMouseEvent) {
     e.preventDefault()
@@ -2899,15 +2985,34 @@ export function CrosstabView({ meta, onChanged }: Props) {
     else setColHidden(new Set([...colHidden, label]))
   }
 
-  function unhide(dim: 'row' | 'col', label: string) {
+  // Unhide clears the removed flag too, so the item rejoins the bases.
+  function unhideMany(dim: 'row' | 'col', labels: string[]) {
+    const drop = (prev: Set<string>) => {
+      const next = new Set(prev)
+      labels.forEach((l) => next.delete(l))
+      return next
+    }
     if (dim === 'row') {
-      const next = new Set(rowHidden)
-      next.delete(label)
-      setRowHidden(next)
+      setRowHidden(drop(rowHidden))
+      setRowRemoved(drop(rowRemoved))
     } else {
-      const next = new Set(colHidden)
-      next.delete(label)
-      setColHidden(next)
+      setColHidden(drop(colHidden))
+      setColRemoved(drop(colRemoved))
+    }
+  }
+
+  function unhide(dim: 'row' | 'col', label: string) {
+    unhideMany(dim, [label])
+  }
+
+  // Unhide every hidden item in one dimension.
+  function unhideAll(dim: 'row' | 'col') {
+    if (dim === 'row') {
+      setRowHidden(new Set())
+      setRowRemoved(new Set())
+    } else {
+      setColHidden(new Set())
+      setColRemoved(new Set())
     }
   }
 
@@ -3376,8 +3481,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
                 setBannerGroups([])
                 setSelCats(new Set())
                 setCatHidden(new Set())
+                setCatRemoved(new Set())
                 setCatRenames({})
                 setParentHidden(new Set())
+                setParentRemoved(new Set())
                 setParentRenames({})
               }}
             >
@@ -3984,9 +4091,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
                       key={l}
                       className="ct-chip"
                       onClick={() => unhide('row', l)}
-                      title="Show"
+                      title={rowRemoved.has(l) ? 'Show (removed from bases)' : 'Show'}
                     >
-                      {dispRow(l)} ✕
+                      {dispRow(l)}
+                      {rowRemoved.has(l) ? ' (removed)' : ''} ✕
                     </button>
                   ))}
                 </div>
@@ -3999,9 +4107,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
                       key={l}
                       className="ct-chip"
                       onClick={() => unhide('col', l)}
-                      title="Show"
+                      title={colRemoved.has(l) ? 'Show (removed from bases)' : 'Show'}
                     >
-                      {dispCol(l)} ✕
+                      {dispCol(l)}
+                      {colRemoved.has(l) ? ' (removed)' : ''} ✕
                     </button>
                   ))}
                 </div>
@@ -4059,6 +4168,21 @@ export function CrosstabView({ meta, onChanged }: Props) {
           const mode = (menu.dim === 'row' ? rowGroups : columnGroups).find(
             (g) => g.label === menu.label,
           )?.mode
+          // Total has no sub-base to rebase against: removing it would drop every respondent.
+          const isTotalHeader = (label: string) =>
+            menu.dim === 'row'
+              ? rowValue === 'total' && label === 'Total'
+              : label === 'Total' &&
+                (colValue === TOTAL ||
+                  (result?.columns.find((c) => c.label === 'Total')?.group ?? '').endsWith(
+                    '__total__',
+                  ))
+          const removeTargets = multi ? [...sel] : [menu.label]
+          const removeBlockReason = correlationOn
+            ? 'Not available on correlation tables: there is no base to rebase. Use Hide instead.'
+            : removeTargets.some(isTotalHeader)
+              ? 'Total cannot be removed because that would remove every respondent. Use Hide instead.'
+              : null
           return (
             <>
               <div className="ct-menu-backdrop" onClick={() => setMenu(null)} />
@@ -4094,6 +4218,59 @@ export function CrosstabView({ meta, onChanged }: Props) {
                     ? `Hide ${sel.size} selected`
                     : 'Hide'}
                 </button>
+                {!multi && (
+                  <button
+                    onClick={() => {
+                      setMenu(null)
+                      startHeaderEdit(menu.dim, menu.label)
+                    }}
+                  >
+                    Rename
+                  </button>
+                )}
+                <button
+                  disabled={removeBlockReason !== null}
+                  title={removeBlockReason ?? undefined}
+                  onClick={() => {
+                    if (multi) removeSelected(menu.dim)
+                    else removeLabels(menu.dim, [menu.label])
+                    setMenu(null)
+                  }}
+                >
+                  {multi ? `Remove ${sel.size} selected` : 'Remove'}
+                </button>
+                {(() => {
+                  const hiddenSet = menu.dim === 'row' ? rowHidden : colHidden
+                  const targets = multi ? [...sel] : [menu.label]
+                  const hiddenTargets = targets.filter((l) => hiddenSet.has(l))
+                  const noun = menu.dim === 'row' ? 'rows' : 'columns'
+                  return (
+                    <>
+                      {hiddenTargets.length > 0 && (
+                        <button
+                          onClick={() => {
+                            unhideMany(menu.dim, hiddenTargets)
+                            setMenu(null)
+                          }}
+                        >
+                          {multi
+                            ? `Unhide ${hiddenTargets.length} selected`
+                            : 'Unhide'}
+                        </button>
+                      )}
+                      {hiddenSet.size > 0 && (
+                        <button
+                          onClick={() => {
+                            unhideAll(menu.dim)
+                            setMenu(null)
+                          }}
+                        >
+                          Unhide all hidden {noun} ({hiddenSet.size})
+                        </button>
+                      )}
+                    </>
+                  )
+                })()}
                 {isGroup && !multi && (
                   <>
                     <button
@@ -4223,6 +4400,83 @@ export function CrosstabView({ meta, onChanged }: Props) {
                 >
                   {advMenu.kind === 'parent' ? 'Hide group' : 'Hide'}
                 </button>
+                {!multi && (
+                  <button
+                    onClick={() => {
+                      setAdvMenu(null)
+                      if (advMenu.kind === 'leaf') {
+                        const key = `${advMenu.seg}${CATSEP}${advMenu.label}`
+                        startAdvEdit('leaf', key, catRenames[key] ?? advMenu.label)
+                      } else {
+                        startAdvEdit('parent', advMenu.group, advMenu.label)
+                      }
+                    }}
+                  >
+                    Rename
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    if (multi) removeCats([...selCats])
+                    else if (advMenu.kind === 'leaf')
+                      removeCat(`${advMenu.seg}${CATSEP}${advMenu.label}`)
+                    else removeParent(advMenu.group)
+                    setAdvMenu(null)
+                  }}
+                >
+                  {multi
+                    ? `Remove ${selCats.size} selected`
+                    : advMenu.kind === 'parent'
+                      ? 'Remove group'
+                      : 'Remove'}
+                </button>
+                {(() => {
+                  const catTargets = multi
+                    ? [...selCats]
+                    : advMenu.kind === 'leaf'
+                      ? [leafKey]
+                      : []
+                  const hiddenCats = catTargets.filter((k) => catHidden.has(k))
+                  const groupHidden =
+                    advMenu.kind === 'parent' && parentHidden.has(advMenu.group)
+                  const totalHidden = catHidden.size + parentHidden.size
+                  return (
+                    <>
+                      {hiddenCats.length > 0 && (
+                        <button
+                          onClick={() => {
+                            unhideCats(hiddenCats)
+                            setAdvMenu(null)
+                          }}
+                        >
+                          {multi
+                            ? `Unhide ${hiddenCats.length} selected`
+                            : 'Unhide'}
+                        </button>
+                      )}
+                      {groupHidden && (
+                        <button
+                          onClick={() => {
+                            unhideParent(advMenu.group)
+                            setAdvMenu(null)
+                          }}
+                        >
+                          Unhide group
+                        </button>
+                      )}
+                      {totalHidden > 0 && (
+                        <button
+                          onClick={() => {
+                            unhideAllBanner()
+                            setAdvMenu(null)
+                          }}
+                        >
+                          Unhide all hidden banner items ({totalHidden})
+                        </button>
+                      )}
+                    </>
+                  )
+                })()}
                 {grp && !multi && (
                   <>
                     <button

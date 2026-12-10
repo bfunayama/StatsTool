@@ -27,6 +27,7 @@ from .models import (
     SegmentRecode,
     Variable,
     ValueAttribute,
+    ValueMapRecode,
     VariableType,
 )
 
@@ -69,7 +70,7 @@ def label_order(var: Variable) -> list[str] | None:
         return [var.recode.false_label, var.recode.true_label]
     if isinstance(var.recode, CompactSelectRecode):
         return [var.recode.value]
-    if isinstance(var.recode, CodeOneRecode):
+    if isinstance(var.recode, CodeOneRecode | ValueMapRecode):
         return var.recode.categories or None
     if isinstance(var.recode, CodeAnyRecode):
         return [var.recode.category]
@@ -133,6 +134,11 @@ def _source_series(
     return _clean(compute_display_series(df, index, var, visited))
 
 
+def source_series(df: pd.DataFrame, index: dict[str, Variable], source_name: str) -> pd.Series:
+    """Values a derived variable built on ``source_name`` reads (public wrapper)."""
+    return _source_series(df, index, source_name, set())
+
+
 def compute_display_series(
     df: pd.DataFrame,
     index: dict[str, Variable],
@@ -171,7 +177,7 @@ def compute_display_series(
         return _apply_binary(raw, var.recode)
     if isinstance(var.recode, CompactSelectRecode):
         return _apply_compact_select(raw, var.recode)
-    if isinstance(var.recode, CodeOneRecode):
+    if isinstance(var.recode, CodeOneRecode | ValueMapRecode):
         return _apply_code_one(raw, var.recode)
     if isinstance(var.recode, CodeAnyRecode):
         return _apply_code_any(raw, var.recode)
@@ -259,8 +265,11 @@ def _code_key(value) -> str:
     return str(value).strip()
 
 
-def _apply_code_one(raw: pd.Series, recode: CodeOneRecode) -> pd.Series:
-    """Manual Pick One: map each verbatim to its assigned category (else missing)."""
+def _apply_code_one(raw: pd.Series, recode: CodeOneRecode | ValueMapRecode) -> pd.Series:
+    """Map each value to its assigned category (else missing).
+
+    Shared by text coding (verbatim keys) and value relabelling (source-value keys).
+    """
     return raw.map(lambda v: recode.assignments.get(_code_key(v), pd.NA)).astype("object")
 
 

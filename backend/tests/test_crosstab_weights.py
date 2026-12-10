@@ -5,6 +5,7 @@ import pandas as pd
 
 from app import compute, crosstab, export
 from app.models import (
+    BannerSegment,
     Condition,
     CrosstabRequest,
     CrosstabRowSpec,
@@ -181,6 +182,65 @@ class CrosstabWeightTests(unittest.TestCase):
         self.assertTrue(empty.weighted)
         self.assertEqual(empty.total_base, 0)
 
+    def test_removed_row_drops_its_respondents_from_column_bases(self):
+        full = crosstab.compute_crosstab(
+            self.df, self.meta, self.request(column="segment", weight=None)
+        )
+        removed = crosstab.compute_crosstab(
+            self.df,
+            self.meta,
+            self.request(column="segment", weight=None, row_removed=["No"]),
+        )
+        couples = next(i for i, c in enumerate(full.columns) if c.label == "Couples")
+        yes = full.row_labels.index("Yes")
+        self.assertEqual(full.columns[couples].base, 3)
+        self.assertEqual(removed.columns[couples].base, 2)
+        self.assertAlmostEqual(removed.cells[yes][couples].column_pct, 100.0)
+        self.assertAlmostEqual(removed.cells[yes][couples].count, 2)
+
+    def test_removed_column_drops_its_respondents_from_row_and_total_bases(self):
+        full = crosstab.compute_crosstab(
+            self.df, self.meta, self.request(column="segment", weight=None)
+        )
+        removed = crosstab.compute_crosstab(
+            self.df,
+            self.meta,
+            self.request(column="segment", weight=None, column_removed=["Singles"]),
+        )
+        yes = full.row_labels.index("Yes")
+        self.assertEqual(full.total_base, 6)
+        self.assertEqual(removed.total_base, 3)
+        self.assertEqual(removed.row_base[yes], 2)
+        # The removed column keeps its own column base (display only).
+        singles = next(i for i, c in enumerate(full.columns) if c.label == "Singles")
+        self.assertEqual(removed.columns[singles].base, full.columns[singles].base)
+
+    def test_removed_banner_items_are_ignored_in_simple_mode(self):
+        result = crosstab.compute_crosstab(
+            self.df,
+            self.meta,
+            self.request(
+                column="segment",
+                weight=None,
+                banner_cat_removed=["-1\u0001Couples"],
+                banner_parent_removed=["Couples"],
+            ),
+        )
+        self.assertEqual(result.total_base, 6)
+
+    def test_removed_sub_column_drops_out_in_advanced_banner(self):
+        result = crosstab.compute_crosstab(
+            self.df,
+            self.meta,
+            self.request(
+                column=None,
+                weight=None,
+                banner=[BannerSegment(variables=["segment"])],
+                banner_cat_removed=["0\u0001Singles"],
+            ),
+        )
+        self.assertEqual(result.total_base, 3)
+
     def test_excel_request_uses_same_filtered_weighted_calculation(self):
         spec = SavedCrosstabSpec(
             row=CrosstabRowSpec(kind="variable", ref="appeal"),
@@ -191,6 +251,68 @@ class CrosstabWeightTests(unittest.TestCase):
             self.df, self.meta, export._request_from_spec(spec)
         )
         self.assertAlmostEqual(result.total_base, 2.5)
+class GridRebaseTests(unittest.TestCase):
+    def setUp(self):
+        nan = None
+        self.df = pd.DataFrame(
+            {
+                "a1": ["Yes", "No", "Yes", nan, "Maybe", "Yes"],
+                "a2": ["Yes", "Yes", nan, "No", "Yes", nan],
+            },
+            index=[1, 2, 3, 4, 5, 6],
+        )
+        self.index = compute.build_index(
+            [Variable(name=name, label=name, type="categorical") for name in ("a1", "a2")]
+        )
+        self.question = Question(
+            id="grid",
+            name="Grid",
+            label="Grid",
+            kind="grid",
+            categories=["Yes", "No", "Maybe"],
+            items=[QuestionItem(column="a1", label="A1"), QuestionItem(column="a2", label="A2")],
+        )
+
+    def grid(self, weights=None, removed_items=None, removed_cats=None):
+        return crosstab._grid_response(
+            self.df,
+            self.index,
+            self.question,
+            weights,
+            removed_items=removed_items,
+            removed_cats=removed_cats,
+        )
+
+    def test_no_removal_uses_answered_bases(self):
+        result = self.grid()
+        self.assertEqual(result.total_base, 6)
+        self.assertEqual(result.row_base, [5, 4])
+        self.assertEqual(result.row_count, [5, 4])
+        self.assertEqual(result.cells[0][0].count, 3)
+
+    def test_removed_item_drops_its_respondents_from_every_base(self):
+        result = self.grid(removed_items={"A2"})
+        self.assertEqual(result.total_base, 2)
+        self.assertEqual(result.row_base, [2, 0])
+        self.assertEqual(result.cells[0][0].count, 3)
+
+    def test_removed_category_drops_respondents_who_gave_it_to_any_item(self):
+        result = self.grid(removed_cats={"No"})
+        self.assertEqual(result.total_base, 4)
+        self.assertEqual(result.row_base, [4, 2])
+        self.assertEqual(result.cells[0][1].count, 1)
+
+    def test_removed_category_only_drops_respondents_who_gave_it(self):
+        result = self.grid(removed_cats={"Maybe"})
+        self.assertEqual(result.total_base, 5)
+        self.assertEqual(result.row_base, [4, 3])
+
+    def test_weighted_rebasing_uses_weights(self):
+        weights = pd.Series(2.0, index=self.df.index)
+        result = self.grid(weights=weights, removed_items={"A2"})
+        self.assertEqual(result.total_base, 4)
+        self.assertEqual(result.row_base, [4, 0])
+        self.assertEqual(result.cells[0][0].count, 6)
 
 
 if __name__ == "__main__":

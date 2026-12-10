@@ -65,11 +65,14 @@ each a 5-point grid over the same features) into per-feature Kano **category** v
   with the window and Variables tab columns can be resized.
 - [x] **Merge merged groups** — select existing groups with other rows or simple
   columns to merge, NET, or hide them together.
-- [ ] **Right-click rename in crosstabs** — add a **Rename** action to the crosstab
-  right-click context menu.
-- [ ] **Remove and rebase crosstab columns** - add a right-click **Remove** option that
-  removes a column from the crosstab and automatically recalculates the table's base,
-  unlike **Hide**, which only conceals it. Added: 2026-11-23.
+- [x] **Right-click rename in crosstabs** — **Rename** is on the row, column, and banner
+  right-click menus. Double-click still works.
+- [x] **Remove and rebase crosstab columns** - **Remove** on row, column, and banner
+  right-click menus hides the item and rebases the table on the visible respondents
+  (removed rows drop out of column bases; removed columns drop out of row and table
+  bases). Grid tables rebase on items and scale points. Correlation tables and the Total
+  row/column cannot be removed (use Hide). **Unhide** restores it. Plain **Hide** stays
+  display-only. Added: 2026-11-23.
 - [x] **Table panel multi-selection and bulk deletion** - selection is shown as a
   highlight (no checkboxes). Shift-click selects a range and Cmd/Ctrl-click toggles
   individual tables. A table and a folder can't be selected together. **Delete selected**
@@ -88,9 +91,11 @@ each a 5-point grid over the same features) into per-feature Kano **category** v
 - [x] **Shared category settings per variable** - category groups, renames, hidden
   categories, and order apply across all tables for a variable, and are reset only when
   that variable's category settings are next edited. Done (browser-tested on rename).
-- [ ] **Define labels when converting numeric to categorical** - in the Variables tab,
+- [x] **Define labels when converting numeric to categorical** - in the Variables tab,
   allow users to define category labels for the existing numeric values when switching
-  a variable's Type from numeric to categorical.
+  a variable's Type from numeric to categorical. Shipped as **Edit values…** on derived
+  variables: each value starts as its own label, labels can merge values, and blank labels
+  mark missing values. The source variable is unchanged.
 
 ---
 

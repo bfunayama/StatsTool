@@ -110,6 +110,17 @@ class CodeAnyRecode(BaseModel):
     values: list[str] = Field(default_factory=list)  # verbatims assigned here
 
 
+class ValueMapRecode(BaseModel):
+    """Relabelled copy of a numeric or categorical variable: each source value
+    maps to one analyst label, and values sharing a label merge. Unassigned
+    values become missing.
+    """
+
+    kind: Literal["value_map"] = "value_map"
+    categories: list[str] = Field(default_factory=list)  # display order
+    assignments: dict[str, str] = Field(default_factory=dict)  # source value -> label
+
+
 class CountRecode(BaseModel):
     """Count, per respondent, how many of ``sources`` meet a condition.
 
@@ -174,6 +185,7 @@ Recode = Annotated[
         CountRecode,
         RulesRecode,
         SegmentRecode,
+        ValueMapRecode,
     ],
     Field(discriminator="kind"),
 ]
@@ -474,6 +486,26 @@ class TextCodeCategory(BaseModel):
     values: list[str] = Field(default_factory=list)
 
 
+class ValueMapCategory(BaseModel):
+    """An analyst label and the source values assigned to it."""
+
+    label: str
+    values: list[str] = Field(default_factory=list)
+
+
+class ValueMapRequest(BaseModel):
+    """Create (or re-save in place) a relabelled variable from a source variable.
+
+    ``categories`` lists the labels in display order; source values not listed
+    under any label become missing.
+    """
+
+    source_variable: str
+    new_label: str = ""
+    categories: list[ValueMapCategory] = Field(default_factory=list)
+    replace: str | None = None
+
+
 class TextCodeRequest(BaseModel):
     """Create (or re-save) a coded variable from an open-ended text column.
 
@@ -720,6 +752,13 @@ class CrosstabRequest(BaseModel):
     # Correlation mode: Pearson r matrix between two grid questions' items.
     correlation: bool = False
     corr_with: str | None = None  # column grid question id (None = same as row)
+    # Removed categories: hidden in the table and rebased out of the bases, so
+    # Column % uses respondents in the visible rows and Row % uses respondents
+    # in the visible columns. Banner lists apply only in advanced-banner mode.
+    row_removed: list[str] = Field(default_factory=list)
+    column_removed: list[str] = Field(default_factory=list)
+    banner_cat_removed: list[str] = Field(default_factory=list)
+    banner_parent_removed: list[str] = Field(default_factory=list)
 
 
 class CrosstabCell(BaseModel):
@@ -786,7 +825,8 @@ class SavedCrosstabSpec(BaseModel):
     display: CrosstabDisplay = Field(default_factory=CrosstabDisplay)
     row_groups: list[CrosstabGroup] = Field(default_factory=list)
     column_groups: list[CrosstabGroup] = Field(default_factory=list)
-    # Display-only overrides (do not affect computation).
+    # Display-only overrides (renames and hiding do not affect computation;
+    # removed items do, see CrosstabRequest).
     row_renames: dict[str, str] = Field(default_factory=dict)
     column_renames: dict[str, str] = Field(default_factory=dict)
     row_hidden: list[str] = Field(default_factory=list)
@@ -796,6 +836,12 @@ class SavedCrosstabSpec(BaseModel):
     banner_cat_hidden: list[str] = Field(default_factory=list)
     banner_parent_renames: dict[str, str] = Field(default_factory=dict)
     banner_parent_hidden: list[str] = Field(default_factory=list)
+    # Removed categories are hidden and also rebased out of the bases (see
+    # CrosstabRequest). Each is a subset of the matching *_hidden list.
+    row_removed: list[str] = Field(default_factory=list)
+    column_removed: list[str] = Field(default_factory=list)
+    banner_cat_removed: list[str] = Field(default_factory=list)
+    banner_parent_removed: list[str] = Field(default_factory=list)
     # Display-only reorder: labels in the user's chosen order (others follow
     # natural order). Columns reorder within their banner parent/segment.
     row_order: list[str] = Field(default_factory=list)
