@@ -56,6 +56,13 @@ import { CrosstabResultGrid } from './CrosstabResultGrid'
 import { CrosstabTreeSidebar } from './CrosstabTreeSidebar'
 import { CrosstabStatGroups } from './CrosstabStatGroups'
 import {
+  CrosstabHeaderMenu,
+  CrosstabCellMenu,
+  CrosstabBannerMenu,
+  type BannerMenuState,
+  type HeaderMenuState,
+} from './CrosstabMenus'
+import {
   CrosstabBanner,
   CrosstabBuilderControls,
   CrosstabBuilderHead,
@@ -207,14 +214,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [parentHidden, setParentHidden] = useState<Set<string>>(new Set())
   const [parentRemoved, setParentRemoved] = useState<Set<string>>(new Set())
   const [parentRenames, setParentRenames] = useState<Record<string, string>>({})
-  const [advMenu, setAdvMenu] = useState<{
-    x: number
-    y: number
-    kind: 'leaf' | 'parent'
-    seg: number
-    label: string
-    group: string
-  } | null>(null)
+  const [advMenu, setAdvMenu] = useState<BannerMenuState | null>(null)
   const [advEdit, setAdvEdit] = useState<{ kind: 'leaf' | 'parent'; key: string } | null>(
     null,
   )
@@ -241,9 +241,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [dropTarget, setDropTarget] = useState<
     { key: string; mode: 'before' | 'after' | 'group' } | null
   >(null)
-  const [menu, setMenu] = useState<
-    { x: number; y: number; dim: 'row' | 'col'; label: string } | null
-  >(null)
+  const [menu, setMenu] = useState<HeaderMenuState | null>(null)
   // Right-click a data cell to act on the current cell selection.
   const [cellMenu, setCellMenu] = useState<{ x: number; y: number } | null>(
     null,
@@ -3099,349 +3097,70 @@ export function CrosstabView({ meta, onChanged }: Props) {
       {!result && !error && !loading && (
         <p className="muted">Choose a row and a column variable to build a table.</p>
       )}
-      {menu &&
-        (() => {
-          const sel = menu.dim === 'row' ? selRows : selCols
-          const multi = sel.size >= 2 && sel.has(menu.label)
-          const isGroup = (menu.dim === 'row' ? rowGroupLabels : colGroupLabels).has(
-            menu.label,
-          )
-          const mode = (menu.dim === 'row' ? rowGroups : columnGroups).find(
-            (g) => g.label === menu.label,
-          )?.mode
-          // Total has no sub-base to rebase against: removing it would drop every respondent.
-          const isTotalHeader = (label: string) =>
-            menu.dim === 'row'
-              ? rowValue === 'total' && label === 'Total'
-              : label === 'Total' &&
-                (colValue === TOTAL ||
-                  (result?.columns.find((c) => c.label === 'Total')?.group ?? '').endsWith(
-                    '__total__',
-                  ))
-          const removeTargets = multi ? [...sel] : [menu.label]
-          const removeBlockReason = correlationOn
-            ? 'Not available on correlation tables: there is no base to rebase. Use Hide instead.'
-            : removeTargets.some(isTotalHeader)
-              ? 'Total cannot be removed because that would remove every respondent. Use Hide instead.'
-              : null
-          return (
-            <>
-              <div className="ct-menu-backdrop" onClick={() => setMenu(null)} />
-              <div className="ct-menu" style={{ left: menu.x, top: menu.y }}>
-                {multi && (
-                  <>
-                    <button
-                      onClick={() => {
-                        mergeSelected(menu.dim)
-                        setMenu(null)
-                      }}
-                    >
-                      Merge {sel.size} {menu.dim === 'row' ? 'rows' : 'columns'}
-                    </button>
-                    <button
-                      onClick={() => {
-                        netSelected(menu.dim)
-                        setMenu(null)
-                      }}
-                    >
-                      NET {sel.size} {menu.dim === 'row' ? 'rows' : 'columns'}
-                    </button>
-                  </>
-                )}
-                <button
-                  onClick={() => {
-                    if (multi) hideSelected(menu.dim)
-                    else hideItem(menu.dim, menu.label)
-                    setMenu(null)
-                  }}
-                >
-                  {multi
-                    ? `Hide ${sel.size} selected`
-                    : 'Hide'}
-                </button>
-                {!multi && (
-                  <button
-                    onClick={() => {
-                      setMenu(null)
-                      startHeaderEdit(menu.dim, menu.label)
-                    }}
-                  >
-                    Rename
-                  </button>
-                )}
-                <button
-                  disabled={removeBlockReason !== null}
-                  title={removeBlockReason ?? undefined}
-                  onClick={() => {
-                    if (multi) removeSelected(menu.dim)
-                    else removeLabels(menu.dim, [menu.label])
-                    setMenu(null)
-                  }}
-                >
-                  {multi ? `Remove ${sel.size} selected` : 'Remove'}
-                </button>
-                {(() => {
-                  const hiddenSet = menu.dim === 'row' ? rowHidden : colHidden
-                  const targets = multi ? [...sel] : [menu.label]
-                  const hiddenTargets = targets.filter((l) => hiddenSet.has(l))
-                  const noun = menu.dim === 'row' ? 'rows' : 'columns'
-                  return (
-                    <>
-                      {hiddenTargets.length > 0 && (
-                        <button
-                          onClick={() => {
-                            unhideMany(menu.dim, hiddenTargets)
-                            setMenu(null)
-                          }}
-                        >
-                          {multi
-                            ? `Unhide ${hiddenTargets.length} selected`
-                            : 'Unhide'}
-                        </button>
-                      )}
-                      {hiddenSet.size > 0 && (
-                        <button
-                          onClick={() => {
-                            unhideAll(menu.dim)
-                            setMenu(null)
-                          }}
-                        >
-                          Unhide all hidden {noun} ({hiddenSet.size})
-                        </button>
-                      )}
-                    </>
-                  )
-                })()}
-                {isGroup && !multi && (
-                  <>
-                    <button
-                      onClick={() => {
-                        toggleGroupMode(menu.dim, menu.label)
-                        setMenu(null)
-                      }}
-                    >
-                      {mode === 'net' ? 'Show as merge' : 'Show as NET'}
-                    </button>
-                    <button
-                      onClick={() => {
-                        ungroup(menu.dim, menu.label)
-                        setMenu(null)
-                      }}
-                    >
-                      Ungroup
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )
-        })()}
-      {cellMenu &&
-        (() => {
-          const keys = [...selCells]
-          const means = keys.filter((k) => k.startsWith('mean:')).length
-          const body = keys.length - means
-          const sameKind = means === 0 || body === 0
-          const sigEnabled = !correlationOn && keys.length === 2 && sameKind
-          const filterEnabled = !correlationOn && body > 0
-          return (
-            <>
-              <div
-                className="ct-menu-backdrop"
-                onClick={() => setCellMenu(null)}
-              />
-              <div
-                className="ct-menu"
-                style={{ left: cellMenu.x, top: cellMenu.y }}
-              >
-                <button
-                  disabled={!sigEnabled}
-                  title={
-                    correlationOn
-                      ? 'Not available on correlation tables.'
-                      : 'Select exactly two percentages, or two Means.'
-                  }
-                  onClick={() => {
-                    runCellSigTest()
-                    setCellMenu(null)
-                  }}
-                >
-                  Significance test
-                </button>
-                <button
-                  disabled={!filterEnabled}
-                  title={
-                    correlationOn
-                      ? 'Not available on correlation tables.'
-                      : undefined
-                  }
-                  onClick={() => {
-                    createFilterFromSelection()
-                    setCellMenu(null)
-                  }}
-                >
-                  Create filter from selection
-                </button>
-                <button
-                  onClick={() => {
-                    copyCells()
-                    setCellMenu(null)
-                  }}
-                >
-                  Copy value{selCells.size === 1 ? '' : 's'}
-                </button>
-              </div>
-            </>
-          )
-        })()}
-      {advMenu &&
-        (() => {
-          const grp =
-            advMenu.kind === 'leaf'
-              ? bannerGroups.find(
-                  (g) => g.seg === advMenu.seg && g.label === advMenu.label,
-                )
-              : undefined
-          const leafKey = `${advMenu.seg}${CATSEP}${advMenu.label}`
-          const multi =
-            advMenu.kind === 'leaf' &&
-            selCats.size >= 2 &&
-            selCats.has(leafKey)
-          return (
-            <>
-              <div className="ct-menu-backdrop" onClick={() => setAdvMenu(null)} />
-              <div className="ct-menu" style={{ left: advMenu.x, top: advMenu.y }}>
-                {multi && (
-                  <>
-                    <button
-                      onClick={() => {
-                        makeBannerGroup('merge')
-                        setAdvMenu(null)
-                      }}
-                    >
-                      Merge {selCats.size} sub-columns
-                    </button>
-                    <button
-                      onClick={() => {
-                        makeBannerGroup('net')
-                        setAdvMenu(null)
-                      }}
-                    >
-                      NET {selCats.size} sub-columns
-                    </button>
-                  </>
-                )}
-                <button
-                  onClick={() => {
-                    if (advMenu.kind === 'leaf')
-                      hideCat(`${advMenu.seg}${CATSEP}${advMenu.label}`)
-                    else hideParent(advMenu.group)
-                    setAdvMenu(null)
-                  }}
-                >
-                  {advMenu.kind === 'parent' ? 'Hide group' : 'Hide'}
-                </button>
-                {!multi && (
-                  <button
-                    onClick={() => {
-                      setAdvMenu(null)
-                      if (advMenu.kind === 'leaf') {
-                        const key = `${advMenu.seg}${CATSEP}${advMenu.label}`
-                        startAdvEdit('leaf', key, catRenames[key] ?? advMenu.label)
-                      } else {
-                        startAdvEdit('parent', advMenu.group, advMenu.label)
-                      }
-                    }}
-                  >
-                    Rename
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    if (multi) removeCats([...selCats])
-                    else if (advMenu.kind === 'leaf')
-                      removeCat(`${advMenu.seg}${CATSEP}${advMenu.label}`)
-                    else removeParent(advMenu.group)
-                    setAdvMenu(null)
-                  }}
-                >
-                  {multi
-                    ? `Remove ${selCats.size} selected`
-                    : advMenu.kind === 'parent'
-                      ? 'Remove group'
-                      : 'Remove'}
-                </button>
-                {(() => {
-                  const catTargets = multi
-                    ? [...selCats]
-                    : advMenu.kind === 'leaf'
-                      ? [leafKey]
-                      : []
-                  const hiddenCats = catTargets.filter((k) => catHidden.has(k))
-                  const groupHidden =
-                    advMenu.kind === 'parent' && parentHidden.has(advMenu.group)
-                  const totalHidden = catHidden.size + parentHidden.size
-                  return (
-                    <>
-                      {hiddenCats.length > 0 && (
-                        <button
-                          onClick={() => {
-                            unhideCats(hiddenCats)
-                            setAdvMenu(null)
-                          }}
-                        >
-                          {multi
-                            ? `Unhide ${hiddenCats.length} selected`
-                            : 'Unhide'}
-                        </button>
-                      )}
-                      {groupHidden && (
-                        <button
-                          onClick={() => {
-                            unhideParent(advMenu.group)
-                            setAdvMenu(null)
-                          }}
-                        >
-                          Unhide group
-                        </button>
-                      )}
-                      {totalHidden > 0 && (
-                        <button
-                          onClick={() => {
-                            unhideAllBanner()
-                            setAdvMenu(null)
-                          }}
-                        >
-                          Unhide all hidden banner items ({totalHidden})
-                        </button>
-                      )}
-                    </>
-                  )
-                })()}
-                {grp && !multi && (
-                  <>
-                    <button
-                      onClick={() => {
-                        toggleBannerMode(advMenu.seg, advMenu.label)
-                        setAdvMenu(null)
-                      }}
-                    >
-                      {grp.mode === 'net' ? 'Show as merge' : 'Show as NET'}
-                    </button>
-                    <button
-                      onClick={() => {
-                        ungroupBanner(advMenu.seg, advMenu.label)
-                        setAdvMenu(null)
-                      }}
-                    >
-                      Ungroup
-                    </button>
-                  </>
-                )}
-              </div>
-            </>
-          )
-        })()}
+      {menu && (
+        <CrosstabHeaderMenu
+          menu={menu}
+          selRows={selRows}
+          selCols={selCols}
+          rowGroupLabels={rowGroupLabels}
+          colGroupLabels={colGroupLabels}
+          rowGroups={rowGroups}
+          columnGroups={columnGroups}
+          rowHidden={rowHidden}
+          colHidden={colHidden}
+          rowValue={rowValue}
+          colValue={colValue}
+          resultColumns={result?.columns}
+          correlationOn={correlationOn}
+          onClose={() => setMenu(null)}
+          mergeSelected={mergeSelected}
+          netSelected={netSelected}
+          hideSelected={hideSelected}
+          hideItem={hideItem}
+          startHeaderEdit={startHeaderEdit}
+          removeSelected={removeSelected}
+          removeLabels={removeLabels}
+          unhideMany={unhideMany}
+          unhideAll={unhideAll}
+          toggleGroupMode={toggleGroupMode}
+          ungroup={ungroup}
+        />
+      )}
+      {cellMenu && (
+        <CrosstabCellMenu
+          x={cellMenu.x}
+          y={cellMenu.y}
+          selCells={selCells}
+          correlationOn={correlationOn}
+          onClose={() => setCellMenu(null)}
+          runCellSigTest={runCellSigTest}
+          createFilterFromSelection={createFilterFromSelection}
+          copyCells={copyCells}
+        />
+      )}
+      {advMenu && (
+        <CrosstabBannerMenu
+          menu={advMenu}
+          selCats={selCats}
+          bannerGroups={bannerGroups}
+          catHidden={catHidden}
+          parentHidden={parentHidden}
+          catRenames={catRenames}
+          onClose={() => setAdvMenu(null)}
+          makeBannerGroup={makeBannerGroup}
+          hideCat={hideCat}
+          hideParent={hideParent}
+          startAdvEdit={startAdvEdit}
+          removeCats={removeCats}
+          removeCat={removeCat}
+          removeParent={removeParent}
+          unhideCats={unhideCats}
+          unhideParent={unhideParent}
+          unhideAllBanner={unhideAllBanner}
+          toggleBannerMode={toggleBannerMode}
+          ungroupBanner={ungroupBanner}
+        />
+      )}
       </div>
       )}
 
