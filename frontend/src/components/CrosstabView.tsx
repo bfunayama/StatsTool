@@ -53,6 +53,7 @@ import {
   defaultSegmentationSpec,
 } from './SegmentationPanel'
 import { SigTestDialog, DeleteDialog, ExportDialog } from './CrosstabDialogs'
+import { useCrosstabSelection } from './useCrosstabSelection'
 import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
 import {
   Z_CRIT_95,
@@ -193,7 +194,6 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [bannerSegments, setBannerSegments] = useState<BannerSegment[]>([])
   // Sub-column operations (advanced banner mode only), keyed by segment+category.
   const [bannerGroups, setBannerGroups] = useState<BannerColumnGroup[]>([])
-  const [selCats, setSelCats] = useState<Set<string>>(new Set())
   const [catHidden, setCatHidden] = useState<Set<string>>(new Set())
   const [catRemoved, setCatRemoved] = useState<Set<string>>(new Set())
   const [catRenames, setCatRenames] = useState<Record<string, string>>({})
@@ -243,14 +243,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   )
   const [notice, setNotice] = useState<string | null>(null)
   // Header multi-select (shift/cmd), inline rename, and hidden categories.
-  const [selRows, setSelRows] = useState<Set<string>>(new Set())
-  const [selCols, setSelCols] = useState<Set<string>>(new Set())
-  // Cell selection: click, shift-click (rectangle), ⌘/Ctrl-click (toggle).
-  const [selCells, setSelCells] = useState<Set<string>>(new Set())
-  const [cellAnchor, setCellAnchor] = useState<string | null>(null)
   const [sigTest, setSigTest] = useState<SigTestResult | null>(null)
-  const [anchorRow, setAnchorRow] = useState<string | null>(null)
-  const [anchorCol, setAnchorCol] = useState<string | null>(null)
   const [headerEdit, setHeaderEdit] = useState<
     { dim: 'row' | 'col'; label: string } | null
   >(null)
@@ -1379,46 +1372,6 @@ export function CrosstabView({ meta, onChanged }: Props) {
     }
   }, [meta.id, rowValue, colValue, bannerKey, bannerGroupsKey, filterId, weightId, rowGroups, columnGroups, correlationOn, corrWith, corrTarget, corrNeedsColumn, removedKey])
 
-  // A new/rebuilt table invalidates any cell selection (indices shift).
-  useEffect(() => {
-    setSelCells(new Set())
-    setCellAnchor(null)
-  }, [result])
-  // Escape clears the cell selection and closes any open cell menu.
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        setSelCells(new Set())
-        setCellAnchor(null)
-        setCellMenu(null)
-        setSelRows(new Set())
-        setSelCols(new Set())
-        setSelCats(new Set())
-        setAnchorRow(null)
-        setAnchorCol(null)
-        setMenu(null)
-        setAdvMenu(null)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
-  // Clicking outside the table (and not on a context menu) clears the selection.
-  useEffect(() => {
-    function onDocClick(e: MouseEvent) {
-      const t = e.target as HTMLElement | null
-      if (!t || t.closest('table.crosstab') || t.closest('.ct-menu')) return
-      setSelCells(new Set())
-      setCellAnchor(null)
-      setSelRows(new Set())
-      setSelCols(new Set())
-      setSelCats(new Set())
-      setAnchorRow(null)
-      setAnchorCol(null)
-    }
-    document.addEventListener('click', onDocClick)
-    return () => document.removeEventListener('click', onDocClick)
-  }, [])
   // Row/column totals derived from cell counts (used for row %, total %, margins).
   const margins = useMemo(() => {
     if (!result) return null
@@ -1520,75 +1473,6 @@ export function CrosstabView({ meta, onChanged }: Props) {
       cond(segment.variables[0], [col.top_label ?? rest]),
       cond(segment.variables[1], grp ? grp.members : [col.label]),
     ]
-  }
-
-  // Cells selected between two body cells, as a rectangle in display order.
-  function cellRangeBlock(aKey: string, bKey: string): string[] {
-    const [ar, ac] = aKey.split(':').map(Number)
-    const [br, bc] = bKey.split(':').map(Number)
-    const rp0 = visRowIdx.indexOf(ar)
-    const rp1 = visRowIdx.indexOf(br)
-    const cp0 = visColIdx.indexOf(ac)
-    const cp1 = visColIdx.indexOf(bc)
-    if (rp0 < 0 || rp1 < 0 || cp0 < 0 || cp1 < 0) return [bKey]
-    const [rlo, rhi] = rp0 < rp1 ? [rp0, rp1] : [rp1, rp0]
-    const [clo, chi] = cp0 < cp1 ? [cp0, cp1] : [cp1, cp0]
-    const out: string[] = []
-    for (let r = rlo; r <= rhi; r++)
-      for (let c = clo; c <= chi; c++)
-        out.push(`${visRowIdx[r]}:${visColIdx[c]}`)
-    return out
-  }
-
-  // Keep only one kind of selection active at a time (row/col headers, cells,
-  // or banner sub-columns), so they never overlap.
-  function keepOnly(kind: 'row' | 'col' | 'cell' | 'cat') {
-    if (kind !== 'cell') {
-      setSelCells(new Set())
-      setCellAnchor(null)
-    }
-    if (kind !== 'cat') setSelCats(new Set())
-    if (kind !== 'row') {
-      setSelRows(new Set())
-      setAnchorRow(null)
-    }
-    if (kind !== 'col') {
-      setSelCols(new Set())
-      setAnchorCol(null)
-    }
-  }
-
-  function selectBodyCell(ri: number, ci: number, e: ReactMouseEvent) {
-    const key = `${ri}:${ci}`
-    if (e.shiftKey && cellAnchor && !cellAnchor.startsWith('mean:')) {
-      setSelCells(new Set(cellRangeBlock(cellAnchor, key)))
-    } else if (e.metaKey || e.ctrlKey) {
-      const next = new Set(selCells)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      setSelCells(next)
-      setCellAnchor(key)
-    } else {
-      setSelCells(new Set([key]))
-      setCellAnchor(key)
-    }
-    keepOnly('cell')
-  }
-
-  // Mean summary cells are selectable individually (for the two-mean sig test).
-  function selectMeanCell(ci: number, e: ReactMouseEvent) {
-    const key = `mean:${ci}`
-    if (e.metaKey || e.ctrlKey) {
-      const next = new Set(selCells)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      setSelCells(next)
-      setCellAnchor(key)
-    } else {
-      setSelCells(new Set([key]))
-      setCellAnchor(key)
-    }
-    keepOnly('cell')
   }
 
   // Right-click: a cell outside the selection becomes the whole selection.
@@ -2061,6 +1945,53 @@ export function CrosstabView({ meta, onChanged }: Props) {
           .filter((i) => !rowHidden.has(result.row_labels[i])),
       )
     : []
+  const {
+    selCats,
+    setSelCats,
+    selRows,
+    setSelRows,
+    selCols,
+    setSelCols,
+    anchorRow,
+    setAnchorRow,
+    anchorCol,
+    setAnchorCol,
+    selCells,
+    setSelCells,
+    setCellAnchor,
+    clearCellSelection,
+    clearAllSelection,
+    keepOnly,
+    selectBodyCell,
+    selectMeanCell,
+  } = useCrosstabSelection(visRowIdx, visColIdx)
+  // A new/rebuilt table invalidates any cell selection (indices shift).
+  useEffect(() => {
+    clearCellSelection()
+  }, [result, clearCellSelection])
+  // Escape clears the cell selection and closes any open cell menu.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        clearAllSelection()
+        setCellMenu(null)
+        setMenu(null)
+        setAdvMenu(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [clearAllSelection])
+  // Clicking outside the table (and not on a context menu) clears the selection.
+  useEffect(() => {
+    function onDocClick(e: MouseEvent) {
+      const t = e.target as HTMLElement | null
+      if (!t || t.closest('table.crosstab') || t.closest('.ct-menu')) return
+      clearAllSelection()
+    }
+    document.addEventListener('click', onDocClick)
+    return () => document.removeEventListener('click', onDocClick)
+  }, [clearAllSelection])
   const hiddenRowList = result
     ? result.row_labels.filter((l) => rowHidden.has(l))
     : []
