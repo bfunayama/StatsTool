@@ -52,7 +52,7 @@ import {
   SegmentationPanel,
   defaultSegmentationSpec,
 } from './SegmentationPanel'
-import { useBackdropDismiss } from '../useBackdropDismiss'
+import { SigTestDialog, DeleteDialog, ExportDialog } from './CrosstabDialogs'
 import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
 import {
   Z_CRIT_95,
@@ -117,7 +117,6 @@ function isCtrlPrimaryClick(e: ReactMouseEvent) {
 }
 
 export function CrosstabView({ meta, onChanged }: Props) {
-  const backdrop = useBackdropDismiss()
   const memberless = useMemo(
     () =>
       meta.variables.filter(
@@ -4305,131 +4304,21 @@ export function CrosstabView({ meta, onChanged }: Props) {
       </div>
       )}
 
-      {sigTest && (
-        <div className="modal-backdrop" {...backdrop(() => setSigTest(null))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Significance test</h3>
-              <button
-                className="expand"
-                onClick={() => setSigTest(null)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-            {'error' in sigTest ? (
-              <p className="error">{sigTest.error}</p>
-            ) : (
-              <>
-                <p className="muted">
-                  {sigTest.kind === 'mean'
-                    ? 'Two-sample test of the two selected column means:'
-                    : 'Two-proportion test of the two selected cells (column %):'}
-                </p>
-                <ul className="sig-compare">
-                  <li>
-                    {sigTest.labelA}:{' '}
-                    <strong>
-                      {sigTest.kind === 'mean'
-                        ? sigTest.valueA.toFixed(2)
-                        : `${sigTest.valueA.toFixed(1)}%`}
-                    </strong>{' '}
-                    ({sigTest.weighted ? 'effective n' : 'n'} = {Math.round(sigTest.nA)})
-                  </li>
-                  <li>
-                    {sigTest.labelB}:{' '}
-                    <strong>
-                      {sigTest.kind === 'mean'
-                        ? sigTest.valueB.toFixed(2)
-                        : `${sigTest.valueB.toFixed(1)}%`}
-                    </strong>{' '}
-                    ({sigTest.weighted ? 'effective n' : 'n'} = {Math.round(sigTest.nB)})
-                  </li>
-                </ul>
-                <p className={sigTest.significant ? 'sig-yes' : 'sig-no'}>
-                  <strong>
-                    {sigTest.significant ? 'Significant' : 'Not significant'}
-                  </strong>{' '}
-                  at the 95% confidence level (z = {sigTest.z.toFixed(2)}, p ={' '}
-                  {sigTest.p < 0.001 ? '< 0.001' : sigTest.p.toFixed(3)}).
-                </p>
-              </>
-            )}
-            <div className="modal-actions">
-              <button className="primary" onClick={() => setSigTest(null)}>
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {sigTest && <SigTestDialog result={sigTest} onClose={() => setSigTest(null)} />}
       {pendingDelete && (
-        <div className="modal-backdrop" {...backdrop(() => setPendingDelete(null))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>
-                {pendingDelete.length === 1
-                  ? `Delete ${pendingDelete[0].kind === 'folder' ? 'folder' : 'table'}`
-                  : `Delete ${pendingDelete.length} items`}
-              </h3>
-              <button
-                className="expand"
-                onClick={() => setPendingDelete(null)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="muted">{deleteMessage(pendingDelete)}</p>
-            <div className="modal-actions">
-              <button onClick={() => setPendingDelete(null)}>Cancel</button>
-              <button className="danger" onClick={confirmDeleteNode}>
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+        <DeleteDialog
+          nodes={pendingDelete}
+          message={deleteMessage(pendingDelete)}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={confirmDeleteNode}
+        />
       )}
       {exportChoice && (
-        <div className="modal-backdrop" {...backdrop(() => setExportChoice(null))}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>
-                Export {exportChoice === 'all' ? 'all tables' : 'selected tables'}
-              </h3>
-              <button
-                className="expand"
-                onClick={() => setExportChoice(null)}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-            <p className="muted">Choose how to lay out the workbook:</p>
-            <div className="ct-export-options">
-              <button onClick={() => runExport('single')}>
-                <strong>One worksheet</strong>
-                <span className="muted">
-                  All tables on a single tab, separated by blank rows
-                </span>
-              </button>
-              <button onClick={() => runExport('folders')}>
-                <strong>One worksheet per folder</strong>
-                <span className="muted">
-                  A tab per folder (and “Top level”), tables stacked on each
-                </span>
-              </button>
-              <button onClick={() => runExport('sheets')}>
-                <strong>Multiple worksheets</strong>
-                <span className="muted">One table per tab</span>
-              </button>
-            </div>
-            <div className="modal-actions">
-              <button onClick={() => setExportChoice(null)}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        <ExportDialog
+          scope={exportChoice}
+          onClose={() => setExportChoice(null)}
+          onExport={runExport}
+        />
       )}
     </div>
   )
