@@ -6,6 +6,7 @@ import {
   type DriverSpec,
   type Variable,
 } from '../api'
+import { specKey } from '../specKey'
 
 interface Props {
   datasetId: string
@@ -82,7 +83,7 @@ export function DriverPanel({
   const [error, setError] = useState<string | null>(null)
 
   const dirty =
-    title.trim() !== name || JSON.stringify(draft) !== JSON.stringify(spec)
+    title.trim() !== name || specKey(draft) !== specKey(spec)
 
   const byName = useMemo(() => {
     const m = new Map<string, Variable>()

@@ -87,6 +87,11 @@ Then open http://localhost:5173 in your browser.
 - Both auto-reload on code changes (uvicorn `--reload`, Vite HMR).
 - Datasets are stored locally under `data/datasets/`.
 
+### Tests
+
+- Frontend (Node's built-in test runner, no extra dependencies): `npm test` from `frontend/`.
+- Backend (`unittest`): from `backend/`, with the virtualenv active, run `python -m unittest discover -s tests -p 'test_*.py'`.
+
 ### Crosstab weighting
 
 When a crosstab uses a weight, respondent weights are calculated on the full

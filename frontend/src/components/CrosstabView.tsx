@@ -28,6 +28,7 @@ import {
   type SavedCrosstabSpec,
   type SegmentationSpec,
 } from '../api'
+import { specKey } from '../specKey'
 import { DriverPanel, defaultDriverSpec } from './DriverPanel'
 import {
   NO_SELECTION,
@@ -204,18 +205,6 @@ function encodeRow(row: CrosstabRowSpec): string {
 }
 
 // --- Saved-crosstab tree helpers (immutable operations on the node list) ---
-// Compares specs regardless of key order: the backend returns fields in a
-// different order from the builder's, so a plain JSON string never matches.
-function specKey(spec: unknown): string {
-  return JSON.stringify(spec, (_key, value) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : value,
-  )
-}
-
 function findNode(nodes: CrosstabNode[], id: string): CrosstabNode | null {
   for (const node of nodes) {
     if (node.id === id) return node
