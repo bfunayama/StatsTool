@@ -74,6 +74,27 @@ import {
   updateNode,
   type DropPosition,
 } from './crosstabTreeOps'
+import {
+  BULK_ADVANCED,
+  BULK_STAT_ORDER,
+  CATSEP,
+  CELL_STATS,
+  MIXED,
+  NUMERIC_SUMMARY_COL,
+  NUMERIC_SUMMARY_ROW,
+  SIG_STATS,
+  SUMMARY_COL_STATS,
+  SUMMARY_ROW_STATS,
+  TOTAL,
+  colSelValue,
+  decodeRow,
+  encodeRow,
+  type CellStat,
+  type StatGroup,
+  type SigStat,
+  type SummaryColStat,
+  type SummaryRowStat,
+} from './crosstabOptions'
 
 // Snapshot of the open table's row and column category settings, used to spot edits.
 interface CategoryBase {
@@ -87,81 +108,6 @@ interface CategoryBase {
 interface Props {
   meta: DatasetMeta
   onChanged: (meta: DatasetMeta) => void
-}
-
-// Statistics the user can toggle. All are derived from cell counts + bases.
-type CellStat = 'count' | 'col_pct' | 'row_pct' | 'total_pct' | 'correlation'
-type SummaryRowStat = 'base_n' | 'eff_n' | 'total_count' | 'total_sum' | 'mean'
-type SummaryColStat = 'row_n' | 'base_n' | 'eff_n' | 'total_sum' | 'mean'
-type SigStat = 'letters' | 'arrows'
-
-const CELL_STATS: { key: CellStat; label: string }[] = [
-  { key: 'count', label: 'Count' },
-  { key: 'col_pct', label: 'Column %' },
-  { key: 'row_pct', label: 'Row %' },
-  { key: 'total_pct', label: 'Total %' },
-  { key: 'correlation', label: 'Correlation (r)' },
-]
-const SUMMARY_ROW_STATS: { key: SummaryRowStat; label: string }[] = [
-  { key: 'base_n', label: 'Base n' },
-  { key: 'eff_n', label: 'Effective n' },
-  { key: 'total_count', label: 'Column n' },
-  { key: 'total_sum', label: 'Total Sum' },
-  { key: 'mean', label: 'Mean' },
-]
-const SUMMARY_COL_STATS: { key: SummaryColStat; label: string }[] = [
-  { key: 'row_n', label: 'Row n' },
-  { key: 'base_n', label: 'Base n' },
-  { key: 'eff_n', label: 'Effective n' },
-  { key: 'total_sum', label: 'Total Sum' },
-  { key: 'mean', label: 'Mean' },
-]
-const SIG_STATS: { key: SigStat; label: string }[] = [
-  { key: 'arrows', label: 'Arrows (vs. rest)' },
-  { key: 'letters', label: 'Column letters' },
-]
-// Total Sum / Mean only make sense when the row has numeric values.
-const NUMERIC_SUMMARY_ROW: Set<SummaryRowStat> = new Set(['total_sum', 'mean'])
-// Total Sum / Mean summary columns need the column to have numeric values.
-const NUMERIC_SUMMARY_COL: Set<SummaryColStat> = new Set(['total_sum', 'mean'])
-
-// Bulk editing: shared-value placeholders and the canonical stat order.
-const MIXED = '__mixed__'
-const BULK_ADVANCED = '__advanced__'
-type StatGroup = 'cell_stats' | 'summary_rows' | 'summary_cols'
-const BULK_STAT_ORDER: Record<StatGroup, string[]> = {
-  cell_stats: CELL_STATS.map((s) => s.key),
-  summary_rows: SUMMARY_ROW_STATS.map((s) => s.key),
-  summary_cols: SUMMARY_COL_STATS.map((s) => s.key),
-}
-
-// The column picker's value for a saved spec (mirrors columnPayload).
-function colSelValue(spec: SavedCrosstabSpec): string {
-  if (spec.column) return spec.column
-  const banner = spec.banner ?? []
-  if (banner.length === 1 && banner[0].question && !banner[0].variables?.length)
-    return `q:${banner[0].question}`
-  if (banner.length > 0) return BULK_ADVANCED
-  return TOTAL
-}
-
-// Column value meaning "no crossing variable" — a single Total-sample banner.
-const TOTAL = '__total__'
-// Separator for sub-column keys: `${segmentIndex}\u0001${categoryLabel}`.
-const CATSEP = '\u0001'
-
-// Encode a row choice as "v:<name>" (variable), "q:<id>" (grouped variable),
-// or "total" (the whole sample as a single row).
-function decodeRow(value: string): CrosstabRowSpec | null {
-  if (value === 'total') return { kind: 'total', ref: '' }
-  if (value.startsWith('v:')) return { kind: 'variable', ref: value.slice(2) }
-  if (value.startsWith('q:')) return { kind: 'question', ref: value.slice(2) }
-  return null
-}
-
-function encodeRow(row: CrosstabRowSpec): string {
-  if (row.kind === 'total') return 'total'
-  return `${row.kind === 'question' ? 'q' : 'v'}:${row.ref}`
 }
 
 // On macOS, Ctrl+click fires contextmenu (button 0) and no click event. Treat it as
