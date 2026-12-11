@@ -5,7 +5,6 @@ import {
   useState,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from 'react'
 import {
   runCrosstab,
@@ -54,6 +53,13 @@ import {
 } from './SegmentationPanel'
 import { SigTestDialog, DeleteDialog, ExportDialog } from './CrosstabDialogs'
 import { CrosstabResultGrid } from './CrosstabResultGrid'
+import { CrosstabTreeSidebar } from './CrosstabTreeSidebar'
+import { CrosstabStatGroups } from './CrosstabStatGroups'
+import {
+  CrosstabBanner,
+  CrosstabBuilderControls,
+  CrosstabBuilderHead,
+} from './CrosstabBuilder'
 import { useCrosstabSelection } from './useCrosstabSelection'
 import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
 import {
@@ -2849,172 +2855,47 @@ export function CrosstabView({ meta, onChanged }: Props) {
     setDropInfo(null)
   }
 
-  function renderNodes(nodes: CrosstabNode[], depth: number): ReactNode[] {
-    return nodes.flatMap((node) => {
-      const isFolder = node.kind === 'folder'
-      const isCollapsed = collapsed.has(node.id)
-      const drop = dropInfo && dropInfo.targetId === node.id ? dropInfo.position : null
-      const classes = [
-        'ct-node',
-        node.id === selectedId ? 'selected' : '',
-        pickedIds.has(node.id) ? 'picked' : '',
-        isFolder && node.id === activeFolderId ? 'active-folder' : '',
-        node.id === dragNodeId ? 'dragging' : '',
-        drop === 'before' ? 'drop-before' : '',
-        drop === 'after' ? 'drop-after' : '',
-        drop === 'inside' ? 'drop-inside' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')
-      const row = (
-        <div
-          key={node.id}
-          className={classes}
-          style={{ paddingLeft: `${depth * 1.1 + 0.25}rem` }}
-          draggable={editingId !== node.id}
-          onDragStart={(e) => onNodeDragStart(e, node)}
-          onDragOver={(e) => onNodeDragOver(e, node)}
-          onDrop={(e) => onNodeDrop(e, node)}
-          onDragEnd={onNodeDragEnd}
-        >
-          {isFolder ? (
-            <button
-              className="ct-twisty"
-              onClick={() => toggleCollapse(node.id)}
-              aria-label="Toggle folder"
-            >
-              {isCollapsed ? '▸' : '▾'}
-            </button>
-          ) : (
-            <span className="ct-twisty-spacer" aria-hidden="true" />
-          )}
-          {editingId === node.id ? (
-            <input
-              className="ct-node-input"
-              autoFocus
-              value={editingName}
-              onChange={(e) => setEditingName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') commitRename()
-                if (e.key === 'Escape') setEditingId(null)
-              }}
-            />
-          ) : (
-            <button
-              className={isFolder ? 'ct-node-name ct-folder' : 'ct-node-name'}
-              onClick={(e) => onNodeClick(e, node)}
-              onDoubleClick={() => startRename(node)}
-              title={
-                isFolder
-                  ? 'Click to select; Shift/Cmd-click to select more. Double-click to rename'
-                  : 'Click to open; Shift/Cmd-click to select more. Double-click to rename'
-              }
-            >
-              {node.kind === 'driver' && <span className="ct-node-tag">Driver</span>}
-              {node.kind === 'segmentation' && (
-                <span className="ct-node-tag">Segment</span>
-              )}
-              {node.name}
-            </button>
-          )}
-          <button
-            className="ct-node-del"
-            onClick={() => deleteNode(node)}
-            title="Delete"
-          >
-            ✕
-          </button>
-        </div>
-      )
-      if (isFolder && !isCollapsed) {
-        return [row, ...renderNodes(node.children, depth + 1)]
-      }
-      return [row]
-    })
-  }
-
   return (
     <div className="ct-layout">
-      <aside className="ct-tree" style={{ width: sidebarWidth }}>
-        <div className="ct-tree-head">
-          <strong>Tables</strong>
-          <span className="spacer" />
-          <button
-            onClick={newCrosstab}
-            title="Start a new blank crosstab with default selections"
-          >
-            + Table
-          </button>
-          <button
-            onClick={newDriver}
-            title="Add a driver (relative importance) analysis"
-          >
-            + Driver
-          </button>
-          <button
-            onClick={newSegmentation}
-            title="Add a latent class segmentation"
-          >
-            + Segmentation
-          </button>
-          <button onClick={newFolder} title="New folder">
-            + Folder
-          </button>
-        </div>
-        <div className="ct-tree-export">
-          <button
-            onClick={exportAll}
-            disabled={exporting || collectCrosstabNodes(tree).length === 0}
-            title="Export every saved table to one Excel workbook"
-          >
-            Export all
-          </button>
-          <button
-            onClick={exportSelected}
-            disabled={exporting || selAnalyses.length === 0}
-            title="Export the selected tables to one Excel workbook"
-          >
-            Export selected{selAnalyses.length > 0 ? ` (${selAnalyses.length})` : ''}
-          </button>
-          <button
-            onClick={copySelected}
-            disabled={treeSel.ids.length === 0}
-            title="Duplicate the selected tables or folders beside themselves"
-          >
-            Duplicate selected{treeSel.ids.length > 0 ? ` (${treeSel.ids.length})` : ''}
-          </button>
-          <button
-            className="danger"
-            onClick={deleteSelected}
-            disabled={treeSel.ids.length === 0}
-            title="Delete the selected tables or folders (asks for confirmation)"
-          >
-            Delete selected{treeSel.ids.length > 0 ? ` (${treeSel.ids.length})` : ''}
-          </button>
-          {exporting && <span className="muted">Exporting…</span>}
-        </div>
-        {treeError && <p className="error">{treeError}</p>}
-        <div className="ct-tree-body">
-          {tree.length === 0 && (
-            <p className="muted ct-tree-empty">
-              No saved tables yet. Build one, name it, then “Save as table”.
-            </p>
-          )}
-          {renderNodes(tree, 0)}
-          <button
-            className={`ct-root-target${activeFolderId === null ? ' active-folder' : ''}${
-              dropInfo && dropInfo.targetId === null ? ' drop-inside' : ''
-            }`}
-            onClick={() => setActiveFolderId(null)}
-            onDragOver={onRootDragOver}
-            onDrop={onRootDrop}
-            title="New items go to the top level"
-          >
-            Top level
-          </button>
-        </div>
-      </aside>
+      <CrosstabTreeSidebar
+        width={sidebarWidth}
+        tree={tree}
+        treeError={treeError}
+        selectedId={selectedId}
+        pickedIds={pickedIds}
+        activeFolderId={activeFolderId}
+        setActiveFolderId={setActiveFolderId}
+        collapsed={collapsed}
+        toggleCollapse={toggleCollapse}
+        editingId={editingId}
+        setEditingId={setEditingId}
+        editingName={editingName}
+        setEditingName={setEditingName}
+        commitRename={commitRename}
+        startRename={startRename}
+        deleteNode={deleteNode}
+        onNodeClick={onNodeClick}
+        dragNodeId={dragNodeId}
+        dropInfo={dropInfo}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDragOver={onNodeDragOver}
+        onNodeDrop={onNodeDrop}
+        onNodeDragEnd={onNodeDragEnd}
+        onRootDragOver={onRootDragOver}
+        onRootDrop={onRootDrop}
+        newCrosstab={newCrosstab}
+        newDriver={newDriver}
+        newSegmentation={newSegmentation}
+        newFolder={newFolder}
+        exporting={exporting}
+        canExportAll={collectCrosstabNodes(tree).length > 0}
+        selectedExportCount={selAnalyses.length}
+        selectedCount={treeSel.ids.length}
+        exportAll={exportAll}
+        exportSelected={exportSelected}
+        copySelected={copySelected}
+        deleteSelected={deleteSelected}
+      />
 
       <div
         className="ct-resizer"
@@ -3053,334 +2934,88 @@ export function CrosstabView({ meta, onChanged }: Props) {
         </div>
       ) : (
       <div className="ct-main">
-        <div className="ct-builder-head">
-          <label className="field ct-title-field">
-            Title
-            <input
-              className="cell-input"
-              placeholder={builderSpec ? specName(builderSpec) : 'Untitled table'}
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-            />
-          </label>
-          {weightId && (
-            <span className="badge ct-weighted" title="This table is weighted">
-              Weighted: {weightVars.find((w) => w.name === weightId)?.label ?? weightId}
-            </span>
-          )}
-          <span className="muted ct-savestate">
-            {dirty ? 'Saving…' : 'All changes saved'}
-          </span>
-          <button onClick={closeTable}>Close</button>
-          <button
-            disabled={!builderSpec || exporting}
-            onClick={exportCurrent}
-            title="Export this table to Excel"
-          >
-            Export
-          </button>
-          <span className="spacer" />
-          {loading && <span className="muted">Computing…</span>}
-        </div>
-
-        <div className="ct-controls">
-        <label className="field">
-          Row
-          <select value={rowValue} onChange={(e) => changeRow(e.target.value)}>
-            <option value="">Choose a variable…</option>
-            <option value="total">Total sample (no row split)</option>
-            {rowChoices.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Column
-          <select
-            value={colValue}
-            onChange={(e) => changeColumn(e.target.value)}
-            disabled={advancedBanner || isGridRow || correlationOn}
-            title={
-              correlationOn
-                ? 'Correlation uses the “Correlate with” picker below.'
-                : isGridRow
-                  ? 'A grid row uses its scale as the columns.'
-                  : advancedBanner
-                    ? 'Using the banner builder below. Clear it to use a single column.'
-                    : undefined
-            }
-          >
-            <option value="">Choose a variable…</option>
-            <option value={TOTAL}>Total sample (no column)</option>
-            {colChoices.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          className="ct-swap"
-          onClick={swapRowColumn}
-          disabled={!canSwap}
-          title={
-            canSwap
-              ? 'Switch rows and columns'
-              : 'Switching needs a plain variable in the row (grouped variables can’t be a column)'
+        <CrosstabBuilderHead
+          titleDraft={titleDraft}
+          titlePlaceholder={builderSpec ? specName(builderSpec) : 'Untitled table'}
+          weightLabel={
+            weightId ? (weightVars.find((w) => w.name === weightId)?.label ?? weightId) : null
           }
-        >
-          ⇅ Switch Rows &amp; Columns
-        </button>
-        <label className="field">
-          Filter
-          <select value={filterId} onChange={(e) => setFilterId(e.target.value)}>
-            <option value="">None (all respondents)</option>
-            {meta.filters.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Weight
-          <select value={weightId} onChange={(e) => setWeightId(e.target.value)}>
-            <option value="">Unweighted</option>
-            {weightVars.map((w) => (
-              <option key={w.name} value={w.name}>
-                {w.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="spacer" />
-        {loading && <span className="muted">Computing…</span>}
-      </div>
+          dirty={dirty}
+          loading={loading}
+          exportDisabled={!builderSpec || exporting}
+          onTitleChange={setTitleDraft}
+          onClose={closeTable}
+          onExport={exportCurrent}
+        />
 
-      <div className="ct-banner">
-        <span className="ct-banner-label">
-          Banner
-          <span className="muted"> (side-by-side / nested columns)</span>
-        </span>
-        {isGridRow ? (
-          <span className="muted">
-            A grid row uses its scale categories as the columns.
-          </span>
-        ) : bannerSegments.length === 0 ? (
-          <button
-            onClick={() => {
-              changeColumn('')
-              setBannerSegments([{ variables: [] }])
-            }}
-          >
-            + Build banner
-          </button>
-        ) : (
-          <>
-            {bannerSegments.map((seg, si) => (
-              <span key={si} className="ct-banner-seg">
-                <select
-                  value={seg.question ? `q:${seg.question}` : seg.variables[0] ?? ''}
-                  onChange={(e) => setSegmentVar(si, 0, e.target.value)}
-                  title="Banner column variable"
-                >
-                  <option value="">Total sample</option>
-                  {memberless.map((v) => (
-                    <option key={v.name} value={v.name}>
-                      {v.label}
-                    </option>
-                  ))}
-                  {multiQuestions.length > 0 && (
-                    <optgroup label="Multi-response questions">
-                      {multiQuestions.map((q) => (
-                        <option key={q.id} value={`q:${q.id}`}>
-                          {q.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-                {!seg.question && seg.variables.length >= 1 && (
-                  <select
-                    value={seg.variables[1] ?? ''}
-                    onChange={(e) => setSegmentVar(si, 1, e.target.value)}
-                    title="Nest a second variable under each category"
-                  >
-                    <option value="">— no nesting —</option>
-                    {memberless
-                      .filter((v) => v.name !== seg.variables[0])
-                      .map((v) => (
-                        <option key={v.name} value={v.name}>
-                          ↳ {v.label}
-                        </option>
-                      ))}
-                  </select>
-                )}
-                <button
-                  className="ct-banner-del"
-                  onClick={() => removeSegment(si)}
-                  title="Remove this banner column"
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
-            <button
-              onClick={() => setBannerSegments([...bannerSegments, { variables: [] }])}
-            >
-              + Add column
-            </button>
-            <button
-              className="ct-banner-clear"
-              onClick={() => {
-                setBannerSegments([])
-                setBannerGroups([])
-                setSelCats(new Set())
-                setCatHidden(new Set())
-                setCatRemoved(new Set())
-                setCatRenames({})
-                setParentHidden(new Set())
-                setParentRemoved(new Set())
-                setParentRenames({})
-              }}
-            >
-              Use single column
-            </button>
-          </>
-        )}
-      </div>
+        <CrosstabBuilderControls
+          rowValue={rowValue}
+          rowChoices={rowChoices}
+          onRowChange={changeRow}
+          colValue={colValue}
+          colChoices={colChoices}
+          onColChange={changeColumn}
+          correlationOn={correlationOn}
+          isGridRow={isGridRow}
+          advancedBanner={advancedBanner}
+          canSwap={canSwap}
+          onSwap={swapRowColumn}
+          filterId={filterId}
+          filters={meta.filters}
+          onFilterChange={setFilterId}
+          weightId={weightId}
+          weightVars={weightVars}
+          onWeightChange={setWeightId}
+          loading={loading}
+        />
 
-      <div className="ct-stat-groups">
-        <fieldset className="ct-stat-group">
-          <legend>Cell statistics</legend>
-          {CELL_STATS.map((s) => {
-            const disabled = s.key === 'correlation' && !canCorrelate
-            return (
-              <label
-                key={s.key}
-                className={disabled ? 'ct-check ct-check-disabled' : 'ct-check'}
-                title={
-                  disabled
-                    ? 'Put a numeric variable or grid question on the Row to enable correlation.'
-                    : undefined
-                }
-              >
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={!disabled && cellStats.has(s.key)}
-                  onChange={() =>
-                    s.key === 'correlation'
-                      ? toggleCorrelation()
-                      : toggle(setCellStats, s.key)
-                  }
-                />
-                {s.label}
-              </label>
-            )
-          })}
-          {correlationOn && (
-            <label className="ct-check ct-corr-with">
-              Correlate with
-              <select
-                value={corrWith}
-                onChange={(e) => setCorrWith(e.target.value)}
-              >
-                {rowGrid ? (
-                  <option value="">{rowGrid.label} (self)</option>
-                ) : (
-                  <option value="">Choose a variable or grid…</option>
-                )}
-                <optgroup label="Numeric variables">
-                  {numericVars
-                    .filter((v) => v.name !== rowNumericVar?.name)
-                    .map((v) => (
-                      <option key={v.name} value={v.name}>
-                        {v.label}
-                      </option>
-                    ))}
-                </optgroup>
-                <optgroup label="Grid questions">
-                  {numericGrids
-                    .filter((q) => q.id !== rowGrid?.id)
-                    .map((q) => (
-                      <option key={q.id} value={q.id}>
-                        {q.label}
-                      </option>
-                    ))}
-                </optgroup>
-              </select>
-            </label>
-          )}
-        </fieldset>
-        <fieldset className="ct-stat-group">
-          <legend>Summary row</legend>
-          {SUMMARY_ROW_STATS.map((s) => {
-            const disabled = !numericOk && NUMERIC_SUMMARY_ROW.has(s.key)
-            return (
-              <label
-                key={s.key}
-                className="ct-check"
-                title={disabled ? 'Needs a row with numeric values' : undefined}
-              >
-                <input
-                  type="checkbox"
-                  checked={summaryRows.has(s.key)}
-                  disabled={disabled}
-                  onChange={() => toggle(setSummaryRows, s.key)}
-                />
-                {s.label}
-              </label>
-            )
-          })}
-        </fieldset>
-        <fieldset className="ct-stat-group">
-          <legend>Summary column</legend>
-          {SUMMARY_COL_STATS.map((s) => {
-            const disabled = !colNumericOk && NUMERIC_SUMMARY_COL.has(s.key)
-            return (
-              <label
-                key={s.key}
-                className="ct-check"
-                title={disabled ? 'Needs a column with numeric values' : undefined}
-              >
-                <input
-                  type="checkbox"
-                  checked={summaryCols.has(s.key)}
-                  disabled={disabled}
-                  onChange={() => toggle(setSummaryCols, s.key)}
-                />
-                {s.label}
-              </label>
-            )
-          })}
-        </fieldset>
-        <fieldset className="ct-stat-group">
-          <legend>Significance (95%)</legend>
-          {SIG_STATS.map((s) => {
-            const disabled = colValue === TOTAL
-            return (
-              <label
-                key={s.key}
-                className="ct-check"
-                title={
-                  disabled ? 'Needs a column variable (two or more columns)' : undefined
-                }
-              >
-                <input
-                  type="checkbox"
-                  checked={sig.has(s.key)}
-                  disabled={disabled}
-                  onChange={() => toggle(setSig, s.key)}
-                />
-                {s.label}
-              </label>
-            )
-          })}
-        </fieldset>
-      </div>
+      <CrosstabBanner
+        isGridRow={isGridRow}
+        bannerSegments={bannerSegments}
+        memberless={memberless}
+        multiQuestions={multiQuestions}
+        onBuildBanner={() => {
+          changeColumn('')
+          setBannerSegments([{ variables: [] }])
+        }}
+        onAddSegment={() => setBannerSegments([...bannerSegments, { variables: [] }])}
+        onUseSingleColumn={() => {
+          setBannerSegments([])
+          setBannerGroups([])
+          setSelCats(new Set())
+          setCatHidden(new Set())
+          setCatRemoved(new Set())
+          setCatRenames({})
+          setParentHidden(new Set())
+          setParentRemoved(new Set())
+          setParentRenames({})
+        }}
+        onSetSegmentVar={setSegmentVar}
+        onRemoveSegment={removeSegment}
+      />
+
+      <CrosstabStatGroups
+        cellStats={cellStats}
+        summaryRows={summaryRows}
+        summaryCols={summaryCols}
+        sig={sig}
+        correlationOn={correlationOn}
+        canCorrelate={canCorrelate}
+        corrWith={corrWith}
+        rowGrid={rowGrid}
+        rowNumericVar={rowNumericVar}
+        numericVars={numericVars}
+        numericGrids={numericGrids}
+        numericOk={numericOk}
+        colNumericOk={colNumericOk}
+        colValue={colValue}
+        onToggleCell={(key) => toggle(setCellStats, key)}
+        onToggleCorrelation={toggleCorrelation}
+        onCorrWithChange={setCorrWith}
+        onToggleSummaryRow={(key) => toggle(setSummaryRows, key)}
+        onToggleSummaryCol={(key) => toggle(setSummaryCols, key)}
+        onToggleSig={(key) => toggle(setSig, key)}
+      />
 
       {error && <p className="error">{error}</p>}
 
