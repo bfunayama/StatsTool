@@ -41,11 +41,47 @@ function App() {
   const [undoLen, setUndoLen] = useState(0)
   const [redoLen, setRedoLen] = useState(0)
   const COALESCE_MS = 500
+  // Undo/redo saves run one at a time so a quick burst can't land out of order.
+  // After a failed save the server copy is reloaded and queued saves are dropped.
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve())
+  const saveGenRef = useRef(0)
 
   const syncLens = useCallback(() => {
     setUndoLen(undoRef.current.length)
     setRedoLen(redoRef.current.length)
   }, [])
+
+  const persistHistoryMeta = useCallback(
+    (m: DatasetMeta) => {
+      const gen = saveGenRef.current
+      saveChainRef.current = saveChainRef.current.then(async () => {
+        if (gen !== saveGenRef.current) return
+        try {
+          await replaceMeta(m.id, m)
+        } catch (err) {
+          saveGenRef.current++
+          const reason = err instanceof Error ? err.message : 'unknown error'
+          setError(
+            `Undo/redo could not be saved (${reason}). The analysis was reloaded from the saved copy.`,
+          )
+          try {
+            const saved = await getDataset(m.id)
+            if (metaRef.current?.id === saved.id) {
+              undoRef.current = []
+              redoRef.current = []
+              lastChangeRef.current = 0
+              metaRef.current = saved
+              setMeta(saved)
+              syncLens()
+            }
+          } catch {
+            setError('Undo/redo could not be saved, and the saved copy could not be reloaded. Refresh the page.')
+          }
+        }
+      })
+    },
+    [syncLens],
+  )
 
   const recordAndSet = useCallback(
     (next: DatasetMeta) => {
@@ -78,8 +114,8 @@ function App() {
     metaRef.current = prev
     setMeta(prev)
     syncLens()
-    replaceMeta(prev.id, prev).catch(() => {})
-  }, [syncLens])
+    persistHistoryMeta(prev)
+  }, [syncLens, persistHistoryMeta])
 
   const redo = useCallback(() => {
     const cur = metaRef.current
@@ -90,8 +126,8 @@ function App() {
     metaRef.current = next
     setMeta(next)
     syncLens()
-    replaceMeta(next.id, next).catch(() => {})
-  }, [syncLens])
+    persistHistoryMeta(next)
+  }, [syncLens, persistHistoryMeta])
 
   // Keyboard: ⌘Z / ⌘⇧Z (and Ctrl on Windows). Let native undo win inside fields.
   useEffect(() => {

@@ -139,7 +139,11 @@ export function VariableEditor({ meta, onChanged }: Props) {
   // Re-sync when the dataset metadata changes externally (undo/redo, dialogs,
   // dataset switch) — but ignore our own auto-save echo so typing isn't disrupted.
   useEffect(() => {
-    if (meta === selfMeta.current) return
+    if (meta === selfMeta.current) {
+      // Consume the echo so a later undo/redo back to this same snapshot still re-syncs.
+      selfMeta.current = null
+      return
+    }
     skipNextSave.current = true
     setVariables(meta.variables)
     setQuestions(meta.questions ?? [])

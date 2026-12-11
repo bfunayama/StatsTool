@@ -204,6 +204,18 @@ function encodeRow(row: CrosstabRowSpec): string {
 }
 
 // --- Saved-crosstab tree helpers (immutable operations on the node list) ---
+// Compares specs regardless of key order: the backend returns fields in a
+// different order from the builder's, so a plain JSON string never matches.
+function specKey(spec: unknown): string {
+  return JSON.stringify(spec, (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : value,
+  )
+}
+
 function findNode(nodes: CrosstabNode[], id: string): CrosstabNode | null {
   for (const node of nodes) {
     if (node.id === id) return node
@@ -522,6 +534,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const defaultsRef = useRef<Record<string, CategorySettings>>(
     meta.category_defaults ?? {},
   )
+  // The meta object this view last saved; a matching meta prop is its own echo.
+  const ownMetaRef = useRef<DatasetMeta | null>(null)
   const saveSeqRef = useRef(0)
   const categoryBaseRef = useRef<CategoryBase | null>(null)
   const pendingCategoryRef = useRef<Record<string, CategorySettings>>({})
@@ -621,6 +635,26 @@ export function CrosstabView({ meta, onChanged }: Props) {
     defaultsRef.current = meta.category_defaults ?? {}
   }, [meta.crosstabs, meta.category_defaults])
 
+  // Undo/redo (or another panel) can change the open table's saved spec. Reload
+  // the builder from it, otherwise the next auto-save writes the stale spec back.
+  useEffect(() => {
+    // Clear the echo once used, so a later undo/redo back to this object still reloads.
+    if (meta === ownMetaRef.current) {
+      ownMetaRef.current = null
+      return
+    }
+    if (!selectedId) return
+    const node = findNode(meta.crosstabs ?? [], selectedId)
+    if (!node) {
+      setSelectedId(null)
+      return
+    }
+    if (!node.spec || specKey(node.spec) === builderSpecKey) return
+    loadSpec(node.spec)
+    setTitleDraft(node.name_manual === false ? '' : node.name)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta])
+
   // Only the newest save may refresh the view: an older reply would revert newer edits.
   function persistTree(next: CrosstabNode[]) {
     treeRef.current = next
@@ -629,7 +663,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
     const seq = ++saveSeqRef.current
     saveCrosstabs(meta.id, next, defaultsRef.current)
       .then((saved) => {
-        if (seq === saveSeqRef.current) onChanged(saved)
+        if (seq !== saveSeqRef.current) return
+        ownMetaRef.current = saved
+        onChanged(saved)
       })
       .catch((err) =>
         setTreeError(err instanceof Error ? err.message : 'Could not save'),
@@ -740,10 +776,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
 
   const selectedNode = selectedId ? findNode(tree, selectedId) : null
   const builderSpec = currentSpec()
-  const builderSpecKey = JSON.stringify(builderSpec)
+  const builderSpecKey = specKey(builderSpec)
   const dirty =
     selectedNode?.spec != null &&
-    (JSON.stringify(builderSpec) !== JSON.stringify(selectedNode.spec) ||
+    (builderSpecKey !== specKey(selectedNode.spec) ||
       (titleDraft.trim() || (builderSpec ? specName(builderSpec) : '')) !==
         selectedNode.name)
 
@@ -871,7 +907,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
       const node = findNode(treeRef.current, selectedId)
       if (!node) return
       if (
-        JSON.stringify(node.spec) !== builderSpecKey ||
+        specKey(node.spec) !== builderSpecKey ||
         node.name !== name ||
         (node.name_manual ?? true) !== nameManual
       )
