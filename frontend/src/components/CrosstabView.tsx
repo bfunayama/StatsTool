@@ -54,6 +54,26 @@ import {
 } from './SegmentationPanel'
 import { useBackdropDismiss } from '../useBackdropDismiss'
 import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
+import {
+  Z_CRIT_95,
+  fmtCount,
+  fmtNumber,
+  fmtPct,
+  normalCdf,
+  twoPropZ,
+  type SigTestResult,
+} from './crosstabStats'
+import {
+  defaultTableSpec,
+  duplicateNode,
+  findNode,
+  findParentId,
+  insertNode,
+  moveNode,
+  removeNode,
+  updateNode,
+  type DropPosition,
+} from './crosstabTreeOps'
 
 // Snapshot of the open table's row and column category settings, used to spot edits.
 interface CategoryBase {
@@ -130,66 +150,6 @@ const TOTAL = '__total__'
 // Separator for sub-column keys: `${segmentIndex}\u0001${categoryLabel}`.
 const CATSEP = '\u0001'
 
-const Z_CRIT_95 = 1.959963985 // two-tailed critical value at 95% confidence
-
-// Standard normal CDF (Abramowitz & Stegun 26.2.17); good to ~1e-7.
-function normalCdf(z: number): number {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z))
-  const d = 0.3989422804014327 * Math.exp((-z * z) / 2)
-  let p =
-    d *
-    t *
-    (0.31938153 +
-      t *
-        (-0.356563782 +
-          t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
-  if (z > 0) p = 1 - p
-  return p
-}
-
-// Pooled two-proportion z statistic, or null when it cannot be computed.
-function twoPropZ(
-  p1: number,
-  n1: number,
-  p2: number,
-  n2: number,
-): number | null {
-  if (n1 <= 0 || n2 <= 0) return null
-  const pooled = (p1 * n1 + p2 * n2) / (n1 + n2)
-  const variance = pooled * (1 - pooled) * (1 / n1 + 1 / n2)
-  if (variance <= 0) return null
-  return (p1 - p2) / Math.sqrt(variance)
-}
-
-// Result of a manual cell-vs-cell significance test (or an error message).
-type SigTestResult =
-  | { error: string }
-  | {
-      kind: 'proportion' | 'mean'
-      labelA: string
-      labelB: string
-      valueA: number
-      valueB: number
-      nA: number
-      nB: number
-      z: number
-      p: number
-      significant: boolean
-    }
-
-function fmtPct(value: number | null): string {
-  return value === null ? '' : `${value.toFixed(1)}%`
-}
-
-function fmtNumber(value: number | null): string {
-  if (value === null) return ''
-  return Number.isInteger(value) ? `${value}` : value.toFixed(2)
-}
-
-function fmtCount(value: number | null): string {
-  return value === null ? '' : `${Math.round(value)}`
-}
-
 // Encode a row choice as "v:<name>" (variable), "q:<id>" (grouped variable),
 // or "total" (the whole sample as a single row).
 function decodeRow(value: string): CrosstabRowSpec | null {
@@ -204,147 +164,10 @@ function encodeRow(row: CrosstabRowSpec): string {
   return `${row.kind === 'question' ? 'q' : 'v'}:${row.ref}`
 }
 
-// --- Saved-crosstab tree helpers (immutable operations on the node list) ---
-function findNode(nodes: CrosstabNode[], id: string): CrosstabNode | null {
-  for (const node of nodes) {
-    if (node.id === id) return node
-    const inChild = findNode(node.children, id)
-    if (inChild) return inChild
-  }
-  return null
-}
-
-// Id of the folder that contains `childId` (null = top level; undefined = absent).
-function findParentId(
-  nodes: CrosstabNode[],
-  childId: string,
-  parent: string | null,
-): string | null | undefined {
-  for (const node of nodes) {
-    if (node.id === childId) return parent
-    const found = findParentId(node.children, childId, node.id)
-    if (found !== undefined) return found
-  }
-  return undefined
-}
-
-function updateNode(
-  nodes: CrosstabNode[],
-  id: string,
-  patch: Partial<CrosstabNode>,
-): CrosstabNode[] {
-  return nodes.map((node) =>
-    node.id === id
-      ? { ...node, ...patch }
-      : { ...node, children: updateNode(node.children, id, patch) },
-  )
-}
-
-function removeNode(nodes: CrosstabNode[], id: string): CrosstabNode[] {
-  return nodes
-    .filter((node) => node.id !== id)
-    .map((node) => ({ ...node, children: removeNode(node.children, id) }))
-}
-
-function insertNode(
-  nodes: CrosstabNode[],
-  parentId: string | null,
-  node: CrosstabNode,
-): CrosstabNode[] {
-  if (parentId === null) return [...nodes, node]
-  return nodes.map((n) =>
-    n.id === parentId
-      ? { ...n, children: [...n.children, node] }
-      : { ...n, children: insertNode(n.children, parentId, node) },
-  )
-}
-
-// Deep copy of a node (and its descendants) with fresh ids and a cloned spec.
-function duplicateNode(node: CrosstabNode, rename = true): CrosstabNode {
-  return {
-    ...node,
-    id: crypto.randomUUID(),
-    name: rename ? `Copy of ${node.name}` : node.name,
-    spec: node.spec ? structuredClone(node.spec) : null,
-    children: node.children.map((c) => duplicateNode(c, false)),
-  }
-}
-
-// Starting spec for "+ Table" when there is nothing to copy yet.
-function defaultTableSpec(): SavedCrosstabSpec {
-  return {
-    row: { kind: 'total', ref: '' },
-    column: null,
-    banner: [],
-    filter_id: null,
-    weight: null,
-    display: {
-      cell_stats: ['col_pct'],
-      summary_rows: ['total_count'],
-      summary_cols: [],
-      significance: [],
-    },
-    row_groups: [],
-    column_groups: [],
-    row_renames: {},
-    column_renames: {},
-    row_hidden: [],
-    column_hidden: [],
-    row_removed: [],
-    column_removed: [],
-    banner_cat_removed: [],
-    banner_parent_removed: [],
-    row_order: [],
-    column_order: [],
-    correlation: false,
-    corr_with: null,
-  }
-}
-
-type DropPosition = 'before' | 'after' | 'inside'
-
-// Insert `node` immediately before/after the sibling identified by targetId,
-// searching recursively. Returns a new tree, or null if target wasn't found.
-function insertRelative(
-  nodes: CrosstabNode[],
-  targetId: string,
-  node: CrosstabNode,
-  position: 'before' | 'after',
-): CrosstabNode[] | null {
-  const idx = nodes.findIndex((n) => n.id === targetId)
-  if (idx >= 0) {
-    const at = position === 'before' ? idx : idx + 1
-    return [...nodes.slice(0, at), node, ...nodes.slice(at)]
-  }
-  let changed = false
-  const mapped = nodes.map((n) => {
-    const res = insertRelative(n.children, targetId, node, position)
-    if (res) {
-      changed = true
-      return { ...n, children: res }
-    }
-    return n
-  })
-  return changed ? mapped : null
-}
-
-// Move a node within the tree relative to a target (reorder or into a folder).
-// A folder can never be dropped into itself or one of its descendants.
-function moveNode(
-  tree: CrosstabNode[],
-  dragId: string,
-  targetId: string | null,
-  position: DropPosition,
-): CrosstabNode[] {
-  if (dragId === targetId) return tree
-  const node = findNode(tree, dragId)
-  if (!node) return tree
-  // Reject dropping onto own subtree.
-  if (targetId && findNode([node], targetId)) return tree
-  const removed = removeNode(tree, dragId)
-  if (position === 'inside') return insertNode(removed, targetId, node)
-  if (targetId === null) return [...removed, node]
-  return insertRelative(removed, targetId, node, position) ?? tree
+// On macOS, Ctrl+click fires contextmenu (button 0) and no click event. Treat it as
+// the multi-select click instead of opening a menu.
+function isCtrlPrimaryClick(e: ReactMouseEvent) {
+  return e.button === 0 && e.ctrlKey
 }
 
 export function CrosstabView({ meta, onChanged }: Props) {
@@ -1826,6 +1649,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   // Right-click: a cell outside the selection becomes the whole selection.
   function openCellMenu(ri: number, ci: number, e: ReactMouseEvent) {
     e.preventDefault()
+    if (isCtrlPrimaryClick(e)) return selectBodyCell(ri, ci, e)
     const key = `${ri}:${ci}`
     if (!selCells.has(key)) {
       setSelCells(new Set([key]))
@@ -1837,6 +1661,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
 
   function openMeanMenu(ci: number, e: ReactMouseEvent) {
     e.preventDefault()
+    if (isCtrlPrimaryClick(e)) return selectMeanCell(ci, e)
     const key = `mean:${ci}`
     if (!selCells.has(key)) {
       setSelCells(new Set([key]))
@@ -2072,6 +1897,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
         valueB: b.mean,
         nA: a.n,
         nB: b.n,
+        weighted: result.weighted,
         z,
         p: 2 * (1 - normalCdf(Math.abs(z))),
         significant: Math.abs(z) >= Z_CRIT_95,
@@ -2116,6 +1942,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
       valueB: cellB.column_pct,
       nA,
       nB,
+      weighted: result.weighted,
       z,
       p: 2 * (1 - normalCdf(Math.abs(z))),
       significant: Math.abs(z) >= Z_CRIT_95,
@@ -2948,6 +2775,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   // Right-click a header: if it isn't in the selection, select just it first.
   function openHeaderMenu(dim: 'row' | 'col', label: string, e: ReactMouseEvent) {
     e.preventDefault()
+    if (isCtrlPrimaryClick(e)) return selectHeader(dim, label, e)
     const sel = dim === 'row' ? selRows : selCols
     if (!sel.has(label)) {
       if (dim === 'row') {
@@ -2966,6 +2794,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   function openLeafMenu(c: CrosstabColumn, e: ReactMouseEvent) {
     e.preventDefault()
     const key = catKey(c)
+    if (isCtrlPrimaryClick(e)) return toggleCat(key, true)
     if (!selCats.has(key)) setSelCats(new Set([key]))
     keepOnly('cat')
     setAdvMenu({
@@ -3691,6 +3520,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
                           colSpan={span.count}
                           onContextMenu={(e) => {
                             e.preventDefault()
+                            if (isCtrlPrimaryClick(e)) return
                             setAdvMenu({
                               x: e.clientX,
                               y: e.clientY,
@@ -4559,7 +4389,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
                         ? sigTest.valueA.toFixed(2)
                         : `${sigTest.valueA.toFixed(1)}%`}
                     </strong>{' '}
-                    (n = {Math.round(sigTest.nA)})
+                    ({sigTest.weighted ? 'effective n' : 'n'} = {Math.round(sigTest.nA)})
                   </li>
                   <li>
                     {sigTest.labelB}:{' '}
@@ -4568,7 +4398,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
                         ? sigTest.valueB.toFixed(2)
                         : `${sigTest.valueB.toFixed(1)}%`}
                     </strong>{' '}
-                    (n = {Math.round(sigTest.nB)})
+                    ({sigTest.weighted ? 'effective n' : 'n'} = {Math.round(sigTest.nB)})
                   </li>
                 </ul>
                 <p className={sigTest.significant ? 'sig-yes' : 'sig-no'}>
