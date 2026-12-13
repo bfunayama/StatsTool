@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from .compute import FULL_ROWS_ATTR
 from .models import (
     DataGroup,
     DataSet,
@@ -98,7 +99,9 @@ def load_data_record(data_id: str) -> DataSet:
 
 
 def load_data_frame(data_id: str) -> pd.DataFrame:
-    return pd.read_parquet(_data_path(data_id))
+    df = pd.read_parquet(_data_path(data_id))
+    df.attrs[FULL_ROWS_ATTR] = len(df)
+    return df
 
 
 def data_exists(data_id: str) -> bool:

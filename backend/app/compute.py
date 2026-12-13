@@ -34,6 +34,10 @@ from .models import (
 # Separators Askable (and similar tools) use to pack several picks into one cell.
 _COMPACT_DELIMITERS = ("|", ";")
 
+# Frame attr holding the stored data set's full row count; set on load and kept
+# by pandas through filtering, so row-order data can be aligned to subsets.
+FULL_ROWS_ATTR = "full_n_rows"
+
 
 def build_index(variables: list[Variable]) -> dict[str, Variable]:
     return {v.name: v for v in variables}
@@ -204,15 +208,17 @@ def _apply_segment(
     """Class membership labels, stored per respondent row.
 
     A respondent list that no longer matches the data (e.g. after a data refresh)
-    shows as missing rather than attaching classes to the wrong rows.
+    shows as missing rather than attaching classes to the wrong rows. Filtered
+    frames keep their original row labels, so classes are aligned by label.
     """
-    if len(recode.assignments) != len(df):
+    full_rows = df.attrs.get(FULL_ROWS_ATTR, len(df))
+    if len(recode.assignments) != full_rows:
         return pd.Series(pd.NA, index=df.index, dtype="object")
-    raw = pd.Series(
-        [None if a is None else str(a) for a in recode.assignments],
-        index=df.index,
-        dtype="object",
-    )
+    labels = [None if a is None else str(a) for a in recode.assignments]
+    if len(df) == full_rows:
+        raw = pd.Series(labels, index=df.index, dtype="object")
+    else:
+        raw = pd.Series(labels, dtype="object").reindex(df.index)
     return _apply_values(raw, values)
 
 
