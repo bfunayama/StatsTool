@@ -284,6 +284,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
   const [bulkNote, setBulkNote] = useState<string | null>(null)
   // Last valid builder spec, copied by "+ Table" when no table is selected.
   const lastSpecRef = useRef<SavedCrosstabSpec | null>(null)
+  const pendingSaveRef = useRef<{ id: string; run: () => void } | null>(null)
   // Latest tree and shared category settings, read by timers and handlers.
   const treeRef = useRef<CrosstabNode[]>(meta.crosstabs ?? [])
   const defaultsRef = useRef<Record<string, CategorySettings>>(
@@ -645,9 +646,17 @@ export function CrosstabView({ meta, onChanged }: Props) {
     }
   }
 
+  function flushPendingSave() {
+    const pending = pendingSaveRef.current
+    pendingSaveRef.current = null
+    pending?.run()
+  }
+
   // Auto-save the open table. A manual title (non-empty titleDraft) is kept
   // as-is; an empty title keeps the name in step with the row and column.
   useEffect(() => {
+    // Leaving a table sends its debounced save now rather than dropping it.
+    if (pendingSaveRef.current && pendingSaveRef.current.id !== selectedId) flushPendingSave()
     if (driverNode || segmentationNode || !builderSpec) return
     lastSpecRef.current = builderSpec
     if (!selectedId) {
@@ -658,25 +667,32 @@ export function CrosstabView({ meta, onChanged }: Props) {
     const manual = titleDraft.trim()
     const name = manual || specName(builderSpec)
     const nameManual = manual !== ''
-    const t = setTimeout(() => {
-      const node = findNode(treeRef.current, selectedId)
-      if (!node) return
-      if (
-        specKey(node.spec) !== builderSpecKey ||
-        node.name !== name ||
-        (node.name_manual ?? true) !== nameManual
-      )
-        persistTree(
-          updateNode(treeRef.current, selectedId, {
-            spec: builderSpec,
-            name,
-            name_manual: nameManual,
-          }),
+    pendingSaveRef.current = {
+      id: selectedId,
+      run: () => {
+        const node = findNode(treeRef.current, selectedId)
+        if (!node) return
+        if (
+          specKey(node.spec) !== builderSpecKey ||
+          node.name !== name ||
+          (node.name_manual ?? true) !== nameManual
         )
-    }, 500)
+          persistTree(
+            updateNode(treeRef.current, selectedId, {
+              spec: builderSpec,
+              name,
+              name_manual: nameManual,
+            }),
+          )
+      },
+    }
+    const t = setTimeout(flushPendingSave, 500)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [builderSpecKey, titleDraft, selectedId])
+
+  // Closing the Crosstabs tab (or the data set) sends any pending table save.
+  useEffect(() => () => flushPendingSave(), [])
 
   function selectCrosstab(node: CrosstabNode) {
     if (!node.spec) return
