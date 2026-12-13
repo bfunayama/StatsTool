@@ -39,6 +39,17 @@ def compute_driver_analysis(
 ) -> DriverResponse:
     index = compute.build_index(meta.variables)
 
+    # Weights are raked on the full sample and then subset, as crosstabs do, so
+    # a filtered driver analysis uses the same weights as the filtered tables.
+    weights = None
+    weight_label = None
+    if spec.weight:
+        wv = index.get(spec.weight)
+        if wv is None or wv.type is not VariableType.weight:
+            raise DriverError("Weight variable not found.")
+        weights = compute.compute_weights(df, index, wv)
+        weight_label = wv.label
+
     filter_label = None
     if spec.filter_id:
         saved = next((f for f in meta.filters if f.id == spec.filter_id), None)
@@ -60,17 +71,8 @@ def compute_driver_analysis(
     frame = pd.DataFrame({f"d{i}": s for i, s in enumerate(series_list)})
     frame["_y"] = y
 
-    weighted = False
-    weight_label = None
-    if spec.weight:
-        wv = index.get(spec.weight)
-        if wv is None or wv.type is not VariableType.weight:
-            raise DriverError("Weight variable not found.")
-        frame["_w"] = compute.compute_weights(df, index, wv)
-        weight_label = wv.label
-        weighted = True
-    else:
-        frame["_w"] = 1.0
+    weighted = weights is not None
+    frame["_w"] = weights.loc[df.index] if weights is not None else 1.0
 
     frame = frame.dropna()
     p = len(series_list)
