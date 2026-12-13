@@ -111,8 +111,8 @@ export function VariableEditor({ meta, onChanged }: Props) {
   const questionsRef = useRef(questions)
   const selfMeta = useRef<DatasetMeta | null>(null)
   const saveTimer = useRef<number | null>(null)
-  const firstRun = useRef(true)
-  const skipNextSave = useRef(false)
+  // The variables/questions last loaded from the server; anything else is an edit.
+  const syncedRef = useRef({ variables, questions })
 
   useEffect(() => {
     localStorage.setItem(COLUMN_WIDTHS_KEY, JSON.stringify(columnWidths))
@@ -144,9 +144,10 @@ export function VariableEditor({ meta, onChanged }: Props) {
       selfMeta.current = null
       return
     }
-    skipNextSave.current = true
+    const nextQuestions = meta.questions ?? []
+    syncedRef.current = { variables: meta.variables, questions: nextQuestions }
     setVariables(meta.variables)
-    setQuestions(meta.questions ?? [])
+    setQuestions(nextQuestions)
     setDirty(false)
   }, [meta])
 
@@ -157,16 +158,11 @@ export function VariableEditor({ meta, onChanged }: Props) {
     questionsRef.current = questions
   }, [questions])
 
-  // Debounced auto-save on any user edit to variables/questions.
+  // Debounced auto-save on any user edit to variables/questions. State that is
+  // still the last synced metadata (first mount, undo/redo) is not an edit.
   useEffect(() => {
-    if (firstRun.current) {
-      firstRun.current = false
-      return
-    }
-    if (skipNextSave.current) {
-      skipNextSave.current = false
-      return
-    }
+    const synced = syncedRef.current
+    if (variables === synced.variables && questions === synced.questions) return
     scheduleSave()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variables, questions])
