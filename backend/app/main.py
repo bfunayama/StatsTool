@@ -970,12 +970,7 @@ def delete_variable(dataset_id: str, name: str) -> DatasetMeta:
         raise HTTPException(
             status_code=400, detail="Imported columns cannot be deleted."
         )
-    dependents = [
-        v.name
-        for v in meta.variables
-        if v.source_name == name
-        or (isinstance(v.recode, CoalesceRecode) and name in v.recode.sources)
-    ]
+    dependents = _variable_dependents(meta.variables, name)
     if dependents:
         raise HTTPException(
             status_code=400,
@@ -990,6 +985,26 @@ def delete_variable(dataset_id: str, name: str) -> DatasetMeta:
     meta.variables = [v for v in meta.variables if v.name != name]
     storage.save_meta(meta)
     return meta
+
+
+def _variable_dependents(variables: list[Variable], name: str) -> list[str]:
+    """Other variables computed from a variable (they break if it is deleted)."""
+
+    def uses(v: Variable) -> bool:
+        recode = v.recode
+        if v.source_name == name:
+            return True
+        if isinstance(recode, (CoalesceRecode, CountRecode)) and name in recode.sources:
+            return True
+        if isinstance(recode, RulesRecode) and any(
+            cond.variable == name for rule in recode.rules for cond in rule.conditions
+        ):
+            return True
+        return v.weighting is not None and any(
+            name in rim.variables for rim in v.weighting.rims
+        )
+
+    return [v.name for v in variables if v.name != name and uses(v)]
 
 
 def _variable_usages(meta: DatasetMeta, name: str) -> list[str]:
