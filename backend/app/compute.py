@@ -29,6 +29,7 @@ from .models import (
     ValueAttribute,
     ValueMapRecode,
     VariableType,
+    WeightCell,
 )
 
 # Separators Askable (and similar tools) use to pack several picks into one cell.
@@ -584,6 +585,16 @@ def compute_weights(
     n_included = float(included.sum()) or 1.0
     rim_cells: list[list[tuple[pd.Series, float]]] = []
     for rim in spec.rims:
+        # Cells with no respondents cannot be weighted up to, so they are
+        # skipped and the remaining targets renormalised to sum to the rim.
+        present: list[tuple[WeightCell, pd.Series]] = []
+        for cell in rim.cells:
+            mask = included.copy()
+            for var_name, value in zip(rim.variables, cell.values):
+                mask &= series[var_name] == value
+            if bool(mask.any()):
+                present.append((cell, mask))
+
         # "column" basis: targets are distributions within each category of the
         # second variable; rebase by that variable's observed share so its
         # marginal split is preserved instead of forced to an equal split.
@@ -594,19 +605,14 @@ def compute_weights(
             col_series = series[rim.variables[1]][included]
             for value in col_series.dropna().unique():
                 col_share[str(value)] = float((col_series == value).sum()) / n_included
-            for cell in rim.cells:
+            for cell, _ in present:
                 col_entered[cell.values[1]] = (
                     col_entered.get(cell.values[1], 0.0) + cell.percent
                 )
 
-        total_pct = sum(c.percent for c in rim.cells) or 1.0
+        total_pct = sum(cell.percent for cell, _ in present) or 1.0
         cells: list[tuple[pd.Series, float]] = []
-        for cell in rim.cells:
-            mask = included.copy()
-            for var_name, value in zip(rim.variables, cell.values):
-                mask &= series[var_name] == value
-            if not bool(mask.any()):
-                continue
+        for cell, mask in present:
             if per_column:
                 denom = col_entered.get(cell.values[1], 0.0) or 1.0
                 target_prop = col_share.get(cell.values[1], 0.0) * (
