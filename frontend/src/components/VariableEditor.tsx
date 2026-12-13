@@ -13,6 +13,7 @@ import {
   binaryVariable,
   coalesceVariable,
   copyVariable,
+  deleteQuestion,
   deleteVariable,
   getDistinct,
   pickAnyCompact,
@@ -330,25 +331,12 @@ export function VariableEditor({ meta, onChanged }: Props) {
     )
   }
 
-  function deleteQuestion(q: Question) {
+  function confirmDeleteQuestion(q: Question) {
     setConfirmAction({
       title: 'Delete pick-any question',
       message: `Delete "${q.label}" and its ${q.items.length} derived columns? The original column is kept (unhidden).`,
-      onConfirm: () => {
-        const memberCols = new Set(q.items.map((i) => i.column))
-        const sources = new Set<string>()
-        for (const it of q.items) {
-          const mv = variables.find((v) => v.name === it.column)
-          if (mv?.source_name) sources.add(mv.source_name)
-        }
-        setVariables((prev) =>
-          prev
-            .filter((v) => !memberCols.has(v.name))
-            .map((v) => (sources.has(v.name) ? { ...v, hidden: false } : v)),
-        )
-        setQuestions((prev) => prev.filter((x) => x.id !== q.id))
-        setDirty(true)
-      },
+      // The server refuses while the question or its columns are still in use.
+      onConfirm: () => run(() => deleteQuestion(meta.id, q.id)),
     })
   }
 
@@ -542,7 +530,7 @@ export function VariableEditor({ meta, onChanged }: Props) {
                         : undefined
                     }
                     onDelete={
-                      questionIsDerived(q) ? () => deleteQuestion(q) : undefined
+                      questionIsDerived(q) ? () => confirmDeleteQuestion(q) : undefined
                     }
                   />
                 )

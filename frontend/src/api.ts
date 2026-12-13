@@ -1042,3 +1042,11 @@ export function deleteVariable(id: string, name: string): Promise<DatasetMeta> {
     { method: 'DELETE' },
   ).then(handle<DatasetMeta>)
 }
+
+/** Delete a question made of derived columns, along with those columns. */
+export function deleteQuestion(id: string, questionId: string): Promise<DatasetMeta> {
+  return fetch(
+    `/api/datasets/${id}/questions/${encodeURIComponent(questionId)}`,
+    { method: 'DELETE' },
+  ).then(handle<DatasetMeta>)
+}

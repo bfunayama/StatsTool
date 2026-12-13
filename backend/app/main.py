@@ -342,6 +342,85 @@ def update_questions(dataset_id: str, payload: QuestionsUpdate) -> DatasetMeta:
     return meta
 
 
+@app.delete(
+    "/api/datasets/{dataset_id}/questions/{question_id}", response_model=DatasetMeta
+)
+def delete_question(dataset_id: str, question_id: str) -> DatasetMeta:
+    """Delete a question made of derived columns, together with those columns.
+
+    Their source columns are kept (and unhidden). Refused while the question or
+    any of its columns is still used, like deleting a single variable.
+    """
+    meta, _ = _load(dataset_id)
+    question = next((q for q in meta.questions if q.id == question_id), None)
+    if question is None:
+        raise HTTPException(status_code=404, detail="Question not found.")
+    by_name = {v.name: v for v in meta.variables}
+    columns = list(dict.fromkeys(item.column for item in question.items))
+    members = [by_name.get(col) for col in columns]
+    if not members or any(v is None or v.source_name is None for v in members):
+        raise HTTPException(
+            status_code=400,
+            detail="Only questions made of derived columns can be deleted. Ungroup it instead.",
+        )
+    member_names = set(columns)
+    dependents = [
+        d
+        for col in columns
+        for d in _variable_dependents(meta.variables, col)
+        if d not in member_names
+    ]
+    if dependents:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Used by other variables: {', '.join(dict.fromkeys(dependents))}.",
+        )
+    usages = _question_usages(meta, question_id)
+    for col in columns:
+        usages += _variable_usages(meta, col)
+    if usages:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Used by {', '.join(dict.fromkeys(usages))}. Remove or re-point them first.",
+        )
+    sources = {v.source_name for v in members if v is not None}
+    meta.variables = [
+        v.model_copy(update={"hidden": False}) if v.name in sources else v
+        for v in meta.variables
+        if v.name not in member_names
+    ]
+    meta.questions = [q for q in meta.questions if q.id != question_id]
+    detect.apply_membership(meta.variables, meta.questions)
+    storage.save_meta(meta)
+    return meta
+
+
+def _question_usages(meta: DatasetMeta, question_id: str) -> list[str]:
+    """Saved tables/drivers that reference a question by id."""
+    uses: list[str] = []
+
+    def walk(nodes: list[CrosstabNode]) -> None:
+        for node in nodes:
+            spec = node.spec
+            if spec is not None and (
+                (spec.row.kind == "question" and spec.row.ref == question_id)
+                or spec.corr_with == question_id
+                or any(seg.question == question_id for seg in spec.banner)
+            ):
+                uses.append(f"table '{node.name}'")
+            drv = node.driver
+            if (
+                drv is not None
+                and drv.driver_kind == "question"
+                and drv.driver_question == question_id
+            ):
+                uses.append(f"driver '{node.name}'")
+            walk(node.children)
+
+    walk(meta.crosstabs)
+    return uses
+
+
 @app.post("/api/datasets/{dataset_id}/variables/copy", response_model=DatasetMeta)
 def copy_variable(dataset_id: str, payload: CopyRequest) -> DatasetMeta:
     """Duplicate a variable into a new, independently editable one."""
