@@ -180,6 +180,7 @@ function App() {
         lastChangeRef.current = 0
         metaRef.current = m
         setMeta(m)
+        setDataFilter('')
         syncLens()
       })
       .catch((err) => {
@@ -192,6 +193,9 @@ function App() {
   useEffect(() => {
     localStorage.setItem(LAST_TAB_KEY, tab)
   }, [tab])
+
+  // A deleted filter (e.g. via the Filters tab or undo) falls back to everyone.
+  const activeDataFilter = meta?.filters.some((f) => f.id === dataFilter) ? dataFilter : ''
 
   return (
     <div className="app">
@@ -261,7 +265,7 @@ function App() {
               <label className="muted" style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
                 Filter:
                 <select
-                  value={dataFilter}
+                  value={activeDataFilter}
                   onChange={(e) => setDataFilter(e.target.value)}
                 >
                   <option value="">None (all respondents)</option>
@@ -287,7 +291,7 @@ function App() {
             <CrosstabView meta={meta} onChanged={recordAndSet} />
           )}
           {tab === 'data' && (
-            <DataPreview datasetId={meta.id} filterId={dataFilter || undefined} />
+            <DataPreview datasetId={meta.id} filterId={activeDataFilter || undefined} />
           )}
         </div>
       )}
