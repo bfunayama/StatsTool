@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   computeDrivers,
   type DatasetMeta,
@@ -81,6 +81,8 @@ export function DriverPanel({
   const [result, setResult] = useState<DriverResponse | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Bumped by every setup change, so a run's late reply can't show stale results.
+  const runSeq = useRef(0)
 
   const dirty =
     title.trim() !== name || specKey(draft) !== specKey(spec)
@@ -111,6 +113,8 @@ export function DriverPanel({
   function patch(p: Partial<DriverSpec>) {
     setDraft((d) => ({ ...d, ...p, driver_kind: 'variables' }))
     setResult(null)
+    runSeq.current += 1
+    setBusy(false)
   }
 
   function toggleDriverVar(nameToToggle: string) {
@@ -219,14 +223,17 @@ export function DriverPanel({
   const canRun = errors.length === 0
 
   async function run() {
+    const seq = ++runSeq.current
     setBusy(true)
     setError(null)
     try {
-      setResult(await computeDrivers(datasetId, draft))
+      const res = await computeDrivers(datasetId, draft)
+      if (seq === runSeq.current) setResult(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not run analysis')
+      if (seq === runSeq.current)
+        setError(err instanceof Error ? err.message : 'Could not run analysis')
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
   }
 

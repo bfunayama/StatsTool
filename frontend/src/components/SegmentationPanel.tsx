@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import {
   computeSegmentation,
   saveSegmentationVariable,
@@ -67,6 +67,8 @@ export function SegmentationPanel({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedNote, setSavedNote] = useState<string | null>(null)
+  // Bumped by every setup change, so a run's late reply can't show stale results.
+  const runSeq = useRef(0)
 
   const dirty =
     title.trim() !== name || specKey(draft) !== specKey(spec)
@@ -109,6 +111,8 @@ export function SegmentationPanel({
     setDraft((d) => ({ ...d, ...p }))
     setResult(null)
     setSavedNote(null)
+    runSeq.current += 1
+    setBusy(false)
   }
 
   function toggleIndicator(n: string) {
@@ -145,15 +149,18 @@ export function SegmentationPanel({
   const canRun = errors.length === 0
 
   async function run() {
+    const seq = ++runSeq.current
     setBusy(true)
     setError(null)
     setSavedNote(null)
     try {
-      setResult(await computeSegmentation(datasetId, draft))
+      const res = await computeSegmentation(datasetId, draft)
+      if (seq === runSeq.current) setResult(res)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not run analysis')
+      if (seq === runSeq.current)
+        setError(err instanceof Error ? err.message : 'Could not run analysis')
     } finally {
-      setBusy(false)
+      if (seq === runSeq.current) setBusy(false)
     }
   }
 
