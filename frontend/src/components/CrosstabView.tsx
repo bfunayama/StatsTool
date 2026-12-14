@@ -2168,6 +2168,15 @@ export function CrosstabView({ meta, onChanged }: Props) {
       r?.kind === 'question'
         ? (meta.questions ?? []).find((x) => x.id === r.ref)
         : undefined
+    // Correlation needs a numeric or grid row; otherwise leave correlation mode
+    // the way toggling it off does.
+    const canCorr =
+      q?.kind === 'grid' ||
+      (r?.kind === 'variable' && varIsNumeric(meta.variables.find((v) => v.name === r.ref)))
+    if (!canCorr && cellStats.has('correlation')) {
+      setCellStats(new Set<CellStat>(['col_pct']))
+      setSummaryRows(new Set<SummaryRowStat>(['total_count']))
+    }
     if (q?.kind === 'grid') {
       setBannerSegments([])
       setBannerGroups([])
