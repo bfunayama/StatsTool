@@ -59,3 +59,34 @@ export function fmtNumber(value: number | null): string {
 export function fmtCount(value: number | null): string {
   return value === null ? '' : `${Math.round(value)}`
 }
+
+/** Spreadsheet-style column id: A … Z, AA, AB, … */
+export function columnLetter(index: number): string {
+  let label = ''
+  let x = index
+  for (;;) {
+    label = String.fromCharCode(65 + (x % 26)) + label
+    x = Math.floor(x / 26) - 1
+    if (x < 0) return label
+  }
+}
+
+/**
+ * Re-letter the visible columns A, B, C… in display order, keyed by the
+ * server's letter, so hidden columns leave no gaps or dangling references.
+ */
+export function visibleLetterMap(letters: (string | null | undefined)[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const letter of letters) if (letter && !map.has(letter)) map.set(letter, columnLetter(map.size))
+  return map
+}
+
+/** A cell's "higher than" letters in visible lettering; hidden columns drop out. */
+export function remapSigLetters(beaten: string[], map: Map<string, string>): string[] {
+  return beaten
+    .flatMap((letter) => {
+      const next = map.get(letter)
+      return next ? [next] : []
+    })
+    .sort((a, b) => a.length - b.length || a.localeCompare(b))
+}

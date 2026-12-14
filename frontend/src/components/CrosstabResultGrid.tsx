@@ -10,7 +10,7 @@ import type {
   CrosstabResponse,
 } from '../api'
 import type { CellStat, SummaryColStat, SummaryRowStat } from './crosstabOptions'
-import { fmtCount } from './crosstabStats'
+import { fmtCount, remapSigLetters } from './crosstabStats'
 
 export interface CrosstabResultGridProps {
   result: CrosstabResponse
@@ -86,6 +86,7 @@ export interface CrosstabResultGridProps {
   summaryRowValue: (key: SummaryRowStat, ci: number) => string
   summaryRowCorner: (key: SummaryRowStat) => string
   sigOn: boolean
+  letterMap: Map<string, string>
   arrowsOn: boolean
   lettersOn: boolean
 
@@ -165,6 +166,7 @@ export function CrosstabResultGrid({
   summaryRowValue,
   summaryRowCorner,
   sigOn,
+  letterMap,
   arrowsOn,
   lettersOn,
   rowGroups,
@@ -307,8 +309,8 @@ export function CrosstabResultGrid({
                           }
                         >
                           {dispLeaf(c)}
-                          {sigOn && lettersOn && c.letter && (
-                            <span className="ct-col-letter">{c.letter}</span>
+                          {sigOn && lettersOn && c.letter && letterMap.has(c.letter) && (
+                            <span className="ct-col-letter">{letterMap.get(c.letter)}</span>
                           )}
                         </span>
                       )}
@@ -366,8 +368,8 @@ export function CrosstabResultGrid({
                       onDoubleClick={() => startHeaderEdit('col', c.label)}
                     >
                       {dispCol(c.label)}
-                      {sigOn && lettersOn && c.letter && (
-                        <span className="ct-col-letter">{c.letter}</span>
+                      {sigOn && lettersOn && c.letter && letterMap.has(c.letter) && (
+                        <span className="ct-col-letter">{letterMap.get(c.letter)}</span>
                       )}
                     </span>
                   )}
@@ -436,7 +438,9 @@ export function CrosstabResultGrid({
                   )
                   const arrow = arrowsOn ? cell.sig_arrow : null
                   const beats =
-                    lettersOn && cell.sig_higher ? cell.sig_higher : []
+                    lettersOn && cell.sig_higher
+                      ? remapSigLetters(cell.sig_higher, letterMap)
+                      : []
                   const cellKey = `${ri}:${ci}`
                   return (
                     <td

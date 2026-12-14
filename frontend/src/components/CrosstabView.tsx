@@ -85,6 +85,7 @@ import {
   fmtPct,
   normalCdf,
   twoPropZ,
+  visibleLetterMap,
   type SigTestResult,
 } from './crosstabStats'
 import {
@@ -2011,6 +2012,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
           }),
       )
     : []
+  // Significance letters for the columns actually shown, in display order.
+  const letterMap = visibleLetterMap(visColIdx.map((ci) => result?.columns[ci].letter))
   const visRowIdx = result
     ? orderRows(
         result.row_labels
@@ -3204,6 +3207,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
           summaryRowValue={summaryRowValue}
           summaryRowCorner={summaryRowCorner}
           sigOn={sigOn}
+          letterMap={letterMap}
           arrowsOn={arrowsOn}
           lettersOn={lettersOn}
           rowGroups={rowGroups}

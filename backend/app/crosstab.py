@@ -756,7 +756,7 @@ def _assemble(
 _Z_CRIT = 1.959963985  # two-tailed critical value at 95% confidence
 
 
-def _column_letters(count: int) -> list[str]:
+def column_letters(count: int) -> list[str]:
     """Spreadsheet-style column ids: A, B, …, Z, AA, AB, … for ``count`` columns."""
     result: list[str] = []
     for i in range(count):
@@ -797,7 +797,7 @@ def _add_significance(
     header). Letters mark the columns a cell is significantly greater than; arrows
     compare each cell to the rest of its sub-group (▲ higher, ▼ lower).
     """
-    for col, letter in zip(columns, _column_letters(len(columns))):
+    for col, letter in zip(columns, column_letters(len(columns))):
         col.letter = letter
 
     # Column indices grouped by their significance sub-group, in display order.

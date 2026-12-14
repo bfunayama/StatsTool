@@ -343,6 +343,14 @@ def _render_table(
             ordered.extend(run)
         vis_cols = ordered
     sig_on = (letters_on or arrows_on) and len(vis_cols) >= 2
+    # Re-letter the visible columns in display order, as the UI does, so hidden
+    # columns leave no gaps or references to columns that aren't shown.
+    shown_letters = [
+        result.columns[ci].letter for ci in vis_cols if result.columns[ci].letter
+    ]
+    letter_map = dict(
+        zip(shown_letters, crosstabbing.column_letters(len(shown_letters)))
+    )
 
     def disp_col(c) -> str:
         if advanced:
@@ -438,8 +446,12 @@ def _render_table(
             parts += "\u25b2"
         elif arrows_on and cell.sig_arrow == "down":
             parts += "\u25bc"
-        if letters_on and cell.sig_higher:
-            parts += (" " if parts else "") + " ".join(cell.sig_higher)
+        beaten = sorted(
+            (letter_map[x] for x in cell.sig_higher if x in letter_map),
+            key=lambda x: (len(x), x),
+        )
+        if letters_on and beaten:
+            parts += (" " if parts else "") + " ".join(beaten)
         return parts
 
     attach_stat = None
@@ -480,8 +492,8 @@ def _render_table(
     for ci in vis_cols:
         c = result.columns[ci]
         label = disp_col(c)
-        if letters_on and sig_on and c.letter:
-            label = f"{label} ({c.letter})"
+        if letters_on and sig_on and c.letter in letter_map:
+            label = f"{label} ({letter_map[c.letter]})"
         ws.cell(r, pos, label)
         pos += 1
     for _k, lbl in summary_cols:
