@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import patch
 
-import pandas as pd
 from fastapi import HTTPException
 
 from app import main, storage
@@ -38,7 +37,7 @@ class ReplaceMetaTests(unittest.TestCase):
 
     def put(self, payload):
         with (
-            patch.object(main, "_load", return_value=(self.stored, pd.DataFrame())),
+            patch.object(main, "_load_meta", return_value=self.stored),
             patch.object(main.storage, "save_meta") as save,
         ):
             try:

@@ -1,7 +1,6 @@
 import unittest
 from unittest.mock import patch
 
-import pandas as pd
 from fastapi import HTTPException
 
 from app import main
@@ -52,7 +51,7 @@ class DeleteVariableDependencyTests(unittest.TestCase):
 
     def delete(self, meta, name):
         with (
-            patch.object(main, "_load", return_value=(meta, pd.DataFrame())),
+            patch.object(main, "_load_meta", return_value=meta),
             patch.object(main.storage, "save_meta") as save,
         ):
             try:
@@ -150,7 +149,7 @@ class DeleteQuestionTests(unittest.TestCase):
 
     def delete(self, meta, question_id="q1"):
         with (
-            patch.object(main, "_load", return_value=(meta, pd.DataFrame())),
+            patch.object(main, "_load_meta", return_value=meta),
             patch.object(main.storage, "save_meta") as save,
         ):
             try:

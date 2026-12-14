@@ -136,7 +136,7 @@ def duplicate_project(dataset_id: str, payload: ProjectCreate) -> DatasetMeta:
 @app.put("/api/datasets/{dataset_id}/name", response_model=DatasetMeta)
 def rename_project(dataset_id: str, payload: ProjectCreate) -> DatasetMeta:
     """Rename a project."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     meta.name = payload.name or meta.name
     storage.save_meta(meta)
     return meta
@@ -311,7 +311,7 @@ async def refresh_data(
 @app.get("/api/datasets/{dataset_id}", response_model=DatasetMeta)
 def get_dataset(dataset_id: str) -> DatasetMeta:
     """Return a dataset's metadata (variables, labels, types)."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     return meta
 
 
@@ -330,7 +330,7 @@ def update_variables(dataset_id: str, payload: VariablesUpdate) -> DatasetMeta:
 @app.put("/api/datasets/{dataset_id}/questions", response_model=DatasetMeta)
 def update_questions(dataset_id: str, payload: QuestionsUpdate) -> DatasetMeta:
     """Save the dataset's matrix/grid questions (rename, retype, ungroup, edit)."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     names = {v.name for v in meta.variables}
     seen_ids: set[str] = set()
     for q in payload.questions:
@@ -358,7 +358,7 @@ def delete_question(dataset_id: str, question_id: str) -> DatasetMeta:
     Their source columns are kept (and unhidden). Refused while the question or
     any of its columns is still used, like deleting a single variable.
     """
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     question = next((q for q in meta.questions if q.id == question_id), None)
     if question is None:
         raise HTTPException(status_code=404, detail="Question not found.")
@@ -459,7 +459,7 @@ def copy_variable(dataset_id: str, payload: CopyRequest) -> DatasetMeta:
 @app.post("/api/datasets/{dataset_id}/variables/band", response_model=DatasetMeta)
 def band_variable(dataset_id: str, payload: BandRequest) -> DatasetMeta:
     """Create a banded (ranged) variable from a numeric source."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     src = _require_variable(meta, payload.source_variable)
     if not payload.bands:
         raise HTTPException(status_code=400, detail="Provide at least one band.")
@@ -482,7 +482,7 @@ def band_variable(dataset_id: str, payload: BandRequest) -> DatasetMeta:
 @app.post("/api/datasets/{dataset_id}/variables/binary", response_model=DatasetMeta)
 def binary_variable(dataset_id: str, payload: BinaryRequest) -> DatasetMeta:
     """Create a binary variable by choosing which values count as True."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     src = _require_variable(meta, payload.source_variable)
     if not payload.true_values:
         raise HTTPException(status_code=400, detail="Select at least one True value.")
@@ -1049,7 +1049,7 @@ def weight_variable(dataset_id: str, payload: WeightRequest) -> DatasetMeta:
 @app.delete("/api/datasets/{dataset_id}/variables/{name}", response_model=DatasetMeta)
 def delete_variable(dataset_id: str, name: str) -> DatasetMeta:
     """Delete a derived variable (raw imported columns cannot be deleted)."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     target = _require_variable(meta, name)
     is_raw_import = target.source_name is None and target.recode is None
     if is_raw_import and target.type is not VariableType.weight:
@@ -1167,7 +1167,7 @@ def source_values(dataset_id: str, name: str) -> DistinctResponse:
 @app.put("/api/datasets/{dataset_id}/filters", response_model=DatasetMeta)
 def update_filters(dataset_id: str, payload: FiltersUpdate) -> DatasetMeta:
     """Save the dataset's reusable filters."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     names = {v.name for v in meta.variables}
     ids = [f.id for f in payload.filters]
     if len(ids) != len(set(ids)):
@@ -1310,7 +1310,7 @@ def _collect_node_ids(nodes: list[CrosstabNode], seen: set[str]) -> None:
 @app.put("/api/datasets/{dataset_id}/crosstabs", response_model=DatasetMeta)
 def update_crosstabs(dataset_id: str, payload: CrosstabsUpdate) -> DatasetMeta:
     """Save the dataset's saved-crosstab tree (folders + crosstabs)."""
-    meta, _ = _load(dataset_id)
+    meta = _load_meta(dataset_id)
     _collect_node_ids(payload.crosstabs, set())
     meta.crosstabs = payload.crosstabs
     if payload.category_defaults is not None:
@@ -1322,7 +1322,7 @@ def update_crosstabs(dataset_id: str, payload: CrosstabsUpdate) -> DatasetMeta:
 @app.put("/api/datasets/{dataset_id}/meta", response_model=DatasetMeta)
 def replace_meta(dataset_id: str, payload: DatasetMeta) -> DatasetMeta:
     """Replace the whole analysis state at once (used by undo/redo)."""
-    meta, _ = _load(dataset_id)  # 404s if the dataset doesn't exist
+    meta = _load_meta(dataset_id)  # 404s if the dataset doesn't exist
     if payload.id != dataset_id:
         raise HTTPException(status_code=400, detail="Dataset id mismatch.")
     # Undo/redo never moves a project to other data; a different data_id would
@@ -1379,12 +1379,17 @@ def preview_dataset(
 
 
 def _load(dataset_id: str) -> tuple[DatasetMeta, pd.DataFrame]:
+    meta = _load_meta(dataset_id)
+    return meta, storage.load_data_frame(meta.data_id)
+
+
+def _load_meta(dataset_id: str) -> DatasetMeta:
+    """A project's metadata without reading its rows (for metadata-only edits)."""
     if not storage.dataset_exists(dataset_id):
         raise HTTPException(status_code=404, detail="Dataset not found.")
     meta = storage.load_meta(dataset_id)
-    df = storage.load_data(dataset_id)
     _prune_orphaned_questions(meta)
-    return meta, df
+    return meta
 
 
 def _prune_orphaned_questions(meta: DatasetMeta) -> None:
