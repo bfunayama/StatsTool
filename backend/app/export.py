@@ -287,7 +287,8 @@ def _render_table(
     start_row: int,
 ) -> int:
     """Write one table starting at ``start_row``; return the next free row."""
-    advanced = bool(spec.banner)
+    # A lone Pick-Any segment is the simple column picker (column_* settings).
+    advanced = crosstabbing.is_advanced_banner(spec.banner)
     display = spec.display
     cell_stats = [(k, lbl) for k, lbl in CELL_STATS if k in display.cell_stats]
     numeric_ok = any(v is not None for v in result.row_values)

@@ -2,7 +2,11 @@ import unittest
 
 import pandas as pd
 
-from app import crosstab
+import io
+
+from openpyxl import load_workbook
+
+from app import crosstab, export
 from app.models import (
     BannerColumnGroup,
     BannerSegment,
@@ -10,8 +14,11 @@ from app.models import (
     CrosstabRequest,
     CrosstabRowSpec,
     DatasetMeta,
+    ExportSheet,
+    ExportTable,
     Question,
     QuestionItem,
+    SavedCrosstabSpec,
     Variable,
 )
 
@@ -95,6 +102,22 @@ class PickAnyColumnTests(unittest.TestCase):
         labels = [c.label for c in result.columns]
         self.assertEqual(labels, ["Total", "A", "B", "C", "A or B"])
         self.assertEqual(result.columns[1].top_label, "Which options?")
+
+    def test_export_uses_simple_column_settings(self):
+        spec = SavedCrosstabSpec(
+            row=CrosstabRowSpec(kind="variable", ref="seg"),
+            banner=[BannerSegment(question="q")],
+            column_hidden=["B"],
+            column_renames={"A": "Option A"},
+        )
+        data = export.build_workbook(
+            self.meta, self.df, [ExportSheet(name="S", tables=[ExportTable(name="T", spec=spec)])]
+        )
+        ws = load_workbook(io.BytesIO(data)).active
+        cells = {str(c.value) for row in ws.iter_rows() for c in row if c.value is not None}
+        self.assertIn("Option A", cells)
+        self.assertIn("C", cells)
+        self.assertNotIn("B", cells)
 
 
 if __name__ == "__main__":

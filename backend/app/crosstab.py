@@ -170,7 +170,7 @@ def compute_crosstab(
     )
 
 
-def _is_advanced_banner(banner: list[BannerSegment]) -> bool:
+def is_advanced_banner(banner: list[BannerSegment]) -> bool:
     """Mirrors the table builder: a lone Pick-Any question segment is the simple
     Column picker, anything else is the advanced banner."""
     if len(banner) != 1:
@@ -185,7 +185,7 @@ def _removed_columns(
     col_group: list[str],
 ) -> list[bool]:
     """Which banner columns the user removed (their respondents rebase out)."""
-    if _is_advanced_banner(request.banner):
+    if is_advanced_banner(request.banner):
         cats = set(request.banner_cat_removed)
         parents = set(request.banner_parent_removed)
         return [
@@ -495,7 +495,7 @@ def _build_banner(
     flat header and column NET/merge groups too.
     """
     idx = df.index
-    if request.banner and not _is_advanced_banner(request.banner):
+    if request.banner and not is_advanced_banner(request.banner):
         _q_label, options = _pick_any_columns(
             df, index, questions, request.banner[0].question
         )
