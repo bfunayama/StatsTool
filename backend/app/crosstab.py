@@ -491,8 +491,17 @@ def _build_banner(
 
     ``request.banner`` (new) supports side-by-side segments and two-level nesting;
     otherwise fall back to the single ``column`` (with column NET/merge groups).
+    A lone Pick-Any question segment is the simple Column picker, so it gets the
+    flat header and column NET/merge groups too.
     """
     idx = df.index
+    if request.banner and not _is_advanced_banner(request.banner):
+        _q_label, options = _pick_any_columns(
+            df, index, questions, request.banner[0].question
+        )
+        banner = _apply_groups(options, request.column_groups, idx)
+        n = len(banner)
+        return banner, [""] * n, ["__all__"] * n, [-1] * n, [True] * n
     if request.banner:
         banner: list[tuple[str, pd.Series, float | None]] = []
         top: list[str] = []
@@ -507,26 +516,10 @@ def _build_banner(
                 if g.seg == si
             ]
             if segment.question:  # pick-any question → its options become columns
-                q = next((qq for qq in questions if qq.id == segment.question), None)
-                if q is None:
-                    raise CrosstabError("Banner grouped variable not found.")
-                if q.kind is not QuestionKind.multi:
-                    raise CrosstabError(
-                        "Only Pick any grouped variables are supported on the "
-                        "column axis so far."
-                    )
-                items = []
-                for item in q.items:
-                    member = index.get(item.column)
-                    selected = (
-                        compute.compute_display_series(df, index, member).notna()
-                        if member is not None
-                        else pd.Series(False, index=idx)
-                    )
-                    items.append((item.label, selected, None))
+                q_label, items = _pick_any_columns(df, index, questions, segment.question)
                 for label, mask, _v in _apply_groups(items, seg_groups, idx):
                     banner.append((label, mask, None))
-                    top.append(q.label)
+                    top.append(q_label)
                     group.append(f"{si}{_GROUP_SEP}__var__")
                     seg_of.append(si)
                     full_base.append(True)
@@ -587,6 +580,29 @@ def _build_banner(
     # Flat header (no top row) and a single comparison group across all columns.
     n = len(banner)
     return banner, [""] * n, ["__all__"] * n, [-1] * n, [False] * n
+
+
+def _pick_any_columns(
+    df: pd.DataFrame, index, questions, question_id: str | None
+) -> tuple[str, list[tuple[str, pd.Series, float | None]]]:
+    """A Pick-Any question's label and one (option, selected mask) per item."""
+    q = next((qq for qq in questions if qq.id == question_id), None)
+    if q is None:
+        raise CrosstabError("Banner grouped variable not found.")
+    if q.kind is not QuestionKind.multi:
+        raise CrosstabError(
+            "Only Pick any grouped variables are supported on the column axis so far."
+        )
+    items: list[tuple[str, pd.Series, float | None]] = []
+    for item in q.items:
+        member = index.get(item.column)
+        selected = (
+            compute.compute_display_series(df, index, member).notna()
+            if member is not None
+            else pd.Series(False, index=df.index)
+        )
+        items.append((item.label, selected, None))
+    return q.label, items
 
 
 
