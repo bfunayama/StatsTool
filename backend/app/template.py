@@ -8,7 +8,34 @@ target's rows.
 
 from __future__ import annotations
 
-from .models import DataSet, DatasetMeta, Variable, VariableType
+from .models import (
+    CoalesceRecode,
+    CountRecode,
+    DataSet,
+    DatasetMeta,
+    RulesRecode,
+    SegmentRecode,
+    Variable,
+    VariableType,
+)
+
+
+def _derived_deps(var: Variable) -> list[str] | None:
+    """Variables a derived variable is computed from, or None if it can't move.
+
+    Segment classes are stored per row of the template's data, so they would
+    attach to the wrong respondents on another data set.
+    """
+    recode = var.recode
+    if isinstance(recode, SegmentRecode):
+        return None
+    if var.source_name is not None:
+        return [var.source_name]
+    if isinstance(recode, (CoalesceRecode, CountRecode)):
+        return list(recode.sources)
+    if isinstance(recode, RulesRecode):
+        return [c.variable for rule in recode.rules for c in rule.conditions]
+    return None
 
 
 def apply_template(template: DatasetMeta, target: DataSet) -> DatasetMeta:
@@ -16,23 +43,10 @@ def apply_template(template: DatasetMeta, target: DataSet) -> DatasetMeta:
 
     Raw columns come from the target (so the parquet always validates); the
     template's metadata (types, value attributes, recodes), derived variables,
-    questions, filters, and saved crosstabs are carried over only where every
-    column they reference exists in the target.
+    questions, filters, and saved crosstabs, drivers and segmentations are
+    carried over only where every column they reference exists in the target.
     """
-    target_cols = {v.name for v in target.variables}
     tmpl_by_name = {v.name: v for v in template.variables}
-
-    # Questions survive only if every member column is present in the target.
-    kept_questions = [
-        q
-        for q in template.questions
-        if q.items and all(it.column in target_cols for it in q.items)
-    ]
-    kept_qids = {q.id for q in kept_questions}
-    col_qid: dict[str, str] = {}
-    for q in kept_questions:
-        for it in q.items:
-            col_qid[it.column] = q.id
 
     out_vars: list[Variable] = []
     final_names: set[str] = set()
@@ -40,34 +54,48 @@ def apply_template(template: DatasetMeta, target: DataSet) -> DatasetMeta:
     # 1) Every target raw column, with the template's metadata overlaid by name.
     for base in target.variables:
         t = tmpl_by_name.get(base.name)
-        if t is not None and t.source_name is None and t.type != VariableType.weight:
+        if (
+            t is not None
+            and t.source_name is None
+            and t.recode is None
+            and t.type != VariableType.weight
+        ):
             v = t.model_copy(deep=True)
         else:
             v = base.model_copy(deep=True)
-        v.question_id = col_qid.get(base.name)
         out_vars.append(v)
         final_names.add(v.name)
 
-    # 2) Derived variables whose source resolves (fixpoint: a derived var may
+    # 2) Derived variables whose inputs all resolve (fixpoint: a derived var may
     #    build on another derived var defined later in the template).
     pending = [
-        t
+        (t, deps)
         for t in template.variables
         if t.name not in final_names
         and t.type != VariableType.weight
-        and t.source_name is not None
+        and (deps := _derived_deps(t)) is not None
     ]
     added = True
     while added:
         added = False
-        for t in list(pending):
-            if t.source_name in final_names:
-                v = t.model_copy(deep=True)
-                v.question_id = t.question_id if t.question_id in kept_qids else None
-                out_vars.append(v)
-                final_names.add(v.name)
-                pending.remove(t)
+        for item in list(pending):
+            t, deps = item
+            if all(d in final_names for d in deps):
+                out_vars.append(t.model_copy(deep=True))
+                final_names.add(t.name)
+                pending.remove(item)
                 added = True
+
+    # Questions survive only if every member column (raw or derived) resolves.
+    kept_questions = [
+        q
+        for q in template.questions
+        if q.items and all(it.column in final_names for it in q.items)
+    ]
+    kept_qids = {q.id for q in kept_questions}
+    col_qid = {it.column: q.id for q in kept_questions for it in q.items}
+    for v in out_vars:
+        v.question_id = col_qid.get(v.name)
 
     # 3) Weight variables whose rim variables all resolve.
     for t in template.variables:
@@ -87,7 +115,7 @@ def apply_template(template: DatasetMeta, target: DataSet) -> DatasetMeta:
     ]
     kept_filter_ids = {f.id for f in kept_filters}
 
-    # 5) Prune the saved-crosstab tree to tables whose references all resolve.
+    # 5) Prune the saved tree to analyses whose references all resolve.
     kept_crosstabs = _prune_nodes(
         template.crosstabs, final_names, kept_qids, kept_filter_ids
     )
@@ -130,6 +158,27 @@ def _spec_resolves(spec, var_names, qids, filter_ids) -> bool:
     return True
 
 
+def _driver_resolves(drv, var_names, qids, filter_ids) -> bool:
+    refs = [drv.outcome] if drv.outcome else []
+    if drv.driver_kind == "question":
+        if drv.driver_question and drv.driver_question not in qids:
+            return False
+    else:
+        refs += drv.driver_variables
+    if drv.weight:
+        refs.append(drv.weight)
+    if drv.filter_id and drv.filter_id not in filter_ids:
+        return False
+    return all(ref in var_names for ref in refs)
+
+
+def _segmentation_resolves(seg, var_names, filter_ids) -> bool:
+    refs = list(seg.indicators) + ([seg.weight] if seg.weight else [])
+    if seg.filter_id and seg.filter_id not in filter_ids:
+        return False
+    return all(ref in var_names for ref in refs)
+
+
 def _prune_nodes(nodes, var_names, qids, filter_ids):
     out = []
     for n in nodes:
@@ -139,4 +188,14 @@ def _prune_nodes(nodes, var_names, qids, filter_ids):
             out.append(copy)
         elif n.spec and _spec_resolves(n.spec, var_names, qids, filter_ids):
             out.append(n.model_copy(deep=True))
+        elif n.driver and _driver_resolves(n.driver, var_names, qids, filter_ids):
+            out.append(n.model_copy(deep=True))
+        elif n.segmentation and _segmentation_resolves(
+            n.segmentation, var_names, filter_ids
+        ):
+            copy = n.model_copy(deep=True)
+            # Saved classes stay with the template's data; a re-save makes a new one.
+            if copy.segmentation.variable_name not in var_names:
+                copy.segmentation.variable_name = ""
+            out.append(copy)
     return out
