@@ -112,6 +112,8 @@ export function VariableEditor({ meta, onChanged }: Props) {
   const questionsRef = useRef(questions)
   const selfMeta = useRef<DatasetMeta | null>(null)
   const saveTimer = useRef<number | null>(null)
+  const saveChain = useRef<Promise<void>>(Promise.resolve())
+  const queuedSave = useRef<Promise<void> | null>(null)
   // The variables/questions last loaded from the server; anything else is an edit.
   const syncedRef = useRef({ variables, questions })
 
@@ -387,7 +389,21 @@ export function VariableEditor({ meta, onChanged }: Props) {
     })
   }
 
-  async function doAutoSave() {
+  // Saves run one at a time: each is two requests, and an overlapping older
+  // save could land last and overwrite newer edits. At most one follow-up is
+  // queued; it reads the latest state when it starts.
+  function doAutoSave(): Promise<void> {
+    if (queuedSave.current) return queuedSave.current
+    const run = saveChain.current.then(() => {
+      queuedSave.current = null
+      return saveNow()
+    })
+    queuedSave.current = run
+    saveChain.current = run
+    return run
+  }
+
+  async function saveNow() {
     try {
       await updateVariables(meta.id, variablesRef.current)
       const m = await saveQuestions(
@@ -396,7 +412,8 @@ export function VariableEditor({ meta, onChanged }: Props) {
       )
       selfMeta.current = m
       onChanged(m)
-      setDirty(false)
+      // Edits made while this save ran are still pending.
+      if (!saveTimer.current && !queuedSave.current) setDirty(false)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Auto-save failed')
@@ -418,6 +435,8 @@ export function VariableEditor({ meta, onChanged }: Props) {
       clearTimeout(saveTimer.current)
       saveTimer.current = null
       await doAutoSave()
+    } else {
+      await saveChain.current
     }
   }
 
