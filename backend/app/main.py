@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import re
 import uuid
+from urllib.parse import quote
 
 import pandas as pd
 from fastapi import FastAPI, Form, HTTPException, UploadFile
@@ -159,14 +161,19 @@ def export_project(dataset_id: str, include_data: bool = True) -> Response:
         raise HTTPException(status_code=404, detail="Project not found.")
     meta = storage.load_meta(dataset_id)
     data = storage.export_project_zip(dataset_id, include_data)
-    safe = (meta.name or meta.source_filename or "project").replace('"', "")
+    name = f"{meta.name or meta.source_filename or 'project'}.statstool"
     return Response(
         content=data,
         media_type="application/zip",
-        headers={
-            "Content-Disposition": f'attachment; filename="{safe}.statstool"'
-        },
+        headers={"Content-Disposition": _attachment(name)},
     )
+
+
+def _attachment(filename: str) -> str:
+    """Content-Disposition for a download. Headers must be Latin-1, so non-ASCII
+    names (e.g. "–" or emoji) go in the RFC 5987 ``filename*`` form."""
+    fallback = re.sub(r'[^\x20-\x7e]|["\\]', "", filename).strip() or "download"
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename)}"
 
 
 @app.post("/api/projects/import")
