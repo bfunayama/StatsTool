@@ -414,9 +414,11 @@ export function CrosstabView({ meta, onChanged }: Props) {
       setSelectedId(null)
       return
     }
-    if (!node.spec || specKey(node.spec) === builderSpecKey) return
-    loadSpec(node.spec)
-    setTitleDraft(node.name_manual === false ? '' : node.name)
+    if (!node.spec) return
+    if (specKey(node.spec) !== builderSpecKey) loadSpec(node.spec)
+    // The name can change on its own (e.g. undoing a title edit).
+    const title = node.name_manual === false ? '' : node.name
+    if (title !== titleDraft) setTitleDraft(title)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meta])
 
