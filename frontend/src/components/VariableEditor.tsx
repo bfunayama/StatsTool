@@ -149,6 +149,12 @@ export function VariableEditor({ meta, onChanged }: Props) {
     }
     const nextQuestions = meta.questions ?? []
     syncedRef.current = { variables: meta.variables, questions: nextQuestions }
+    // A pending save would write the old edits back over the new state (e.g.
+    // undo pressed straight after typing) and clear Redo.
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
     setVariables(meta.variables)
     setQuestions(nextQuestions)
     setDirty(false)
