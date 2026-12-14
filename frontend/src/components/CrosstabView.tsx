@@ -1169,8 +1169,16 @@ export function CrosstabView({ meta, onChanged }: Props) {
   }
 
   function commitRename() {
-    if (editingId && editingName.trim())
-      persistTree(updateNode(tree, editingId, { name: editingName.trim() }))
+    const name = editingName.trim()
+    if (editingId && name) {
+      const node = findNode(tree, editingId)
+      // A typed name is manual, so later spec edits don't regenerate it.
+      const patch: Partial<CrosstabNode> =
+        node?.kind === 'crosstab' ? { name, name_manual: true } : { name }
+      persistTree(updateNode(tree, editingId, patch))
+      // The open table's title box drives its auto-save; keep it in step.
+      if (editingId === selectedId && node?.kind === 'crosstab') setTitleDraft(name)
+    }
     setEditingId(null)
   }
 
