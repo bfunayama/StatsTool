@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   getCombinations,
   previewWeight,
@@ -42,6 +42,7 @@ export function WeightDialog({ datasetId, variables, initial, onClose, onSaved }
   const [saving, setSaving] = useState(false)
   const [preview, setPreview] = useState<WeightPreview | null>(null)
   const backdrop = useBackdropDismiss()
+  const cellSeq = useRef<Record<string, number>>({})
 
   // Variables you can weight on (not weights, not grouped-question members, not hidden).
   const weightable = variables.filter(
@@ -51,7 +52,10 @@ export function WeightDialog({ datasetId, variables, initial, onClose, onSaved }
     variables.find((v) => v.name === name)?.label ?? name
 
   // Load observed combinations for a rim, keeping any target %s already set.
+  // Only a rim's latest request may apply, so quick changes can't land stale cells.
   async function reloadCells(rim: WeightRim) {
+    const seq = (cellSeq.current[rim.id] ?? 0) + 1
+    cellSeq.current[rim.id] = seq
     if (rim.variables.length === 0) {
       setRims((prev) =>
         prev.map((r) => (r.id === rim.id ? { ...r, cells: [] } : r)),
@@ -73,13 +77,15 @@ export function WeightDialog({ datasetId, variables, initial, onClose, onSaved }
         values: c.values,
         percent: existing.get(c.values.join(KEY_SEP)) ?? c.percent,
       }))
+      if (cellSeq.current[rim.id] !== seq) return
       setRims((prev) =>
         prev.map((r) => (r.id === rim.id ? { ...r, cells } : r)),
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load categories')
+      if (cellSeq.current[rim.id] === seq)
+        setError(err instanceof Error ? err.message : 'Could not load categories')
     } finally {
-      setBusy(null)
+      if (cellSeq.current[rim.id] === seq) setBusy((b) => (b === rim.id ? null : b))
     }
   }
 

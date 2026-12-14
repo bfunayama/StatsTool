@@ -172,8 +172,11 @@ function App() {
       return
     }
     localStorage.setItem(LAST_DATASET_KEY, datasetId)
+    // Opening another data set before this one loads must not show this one.
+    let ignore = false
     getDataset(datasetId)
       .then((m) => {
+        if (ignore) return
         // A freshly loaded dataset starts a clean history.
         undoRef.current = []
         redoRef.current = []
@@ -184,10 +187,14 @@ function App() {
         syncLens()
       })
       .catch((err) => {
+        if (ignore) return
         // The remembered dataset may have been deleted — fall back to the list.
         setError(err instanceof Error ? err.message : 'Failed to load dataset')
         setDatasetId(null)
       })
+    return () => {
+      ignore = true
+    }
   }, [datasetId, syncLens])
 
   useEffect(() => {

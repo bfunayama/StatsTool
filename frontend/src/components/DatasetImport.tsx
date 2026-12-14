@@ -185,7 +185,21 @@ export function DatasetImport({ onOpen }: Props) {
     }
   }
 
+  // Bumped when the preview's inputs change (format, close), so a preview still
+  // in flight can't show a report for a format that won't be committed.
+  const refreshSeq = useRef(0)
+  useEffect(() => {
+    refreshSeq.current += 1
+  }, [refreshTarget, refreshFormat])
+
+  function setRefreshFormatFresh(next: SourceFormat) {
+    setRefreshFormat(next)
+    setRefreshReport(null)
+    setRefreshBusy(false)
+  }
+
   function closeRefresh() {
+    setRefreshBusy(false)
     setRefreshTarget(null)
     setRefreshFile(null)
     setRefreshReport(null)
@@ -194,6 +208,7 @@ export function DatasetImport({ onOpen }: Props) {
 
   async function previewRefresh() {
     if (!refreshTarget || !refreshFile) return
+    const seq = ++refreshSeq.current
     setRefreshBusy(true)
     setRefreshError(null)
     try {
@@ -203,11 +218,12 @@ export function DatasetImport({ onOpen }: Props) {
         refreshFormat,
         false,
       )
-      setRefreshReport(report)
+      if (seq === refreshSeq.current) setRefreshReport(report)
     } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : 'Could not read file')
+      if (seq === refreshSeq.current)
+        setRefreshError(err instanceof Error ? err.message : 'Could not read file')
     } finally {
-      setRefreshBusy(false)
+      if (seq === refreshSeq.current) setRefreshBusy(false)
     }
   }
 
@@ -601,10 +617,7 @@ export function DatasetImport({ onOpen }: Props) {
                   type="radio"
                   name="refresh-format"
                   checked={refreshFormat === 'medallia'}
-                  onChange={() => {
-                    setRefreshFormat('medallia')
-                    setRefreshReport(null)
-                  }}
+                  onChange={() => setRefreshFormatFresh('medallia')}
                 />
                 Medallia export
               </label>
@@ -613,10 +626,7 @@ export function DatasetImport({ onOpen }: Props) {
                   type="radio"
                   name="refresh-format"
                   checked={refreshFormat === 'askable'}
-                  onChange={() => {
-                    setRefreshFormat('askable')
-                    setRefreshReport(null)
-                  }}
+                  onChange={() => setRefreshFormatFresh('askable')}
                 />
                 Askable export
               </label>
