@@ -2053,6 +2053,7 @@ export function CrosstabView({ meta, onChanged }: Props) {
         setCellMenu(null)
         setMenu(null)
         setAdvMenu(null)
+        setSigTest(null)
       }
     }
     window.addEventListener('keydown', onKey)
