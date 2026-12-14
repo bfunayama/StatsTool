@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import uuid
@@ -69,11 +70,21 @@ def new_dataset_id() -> str:
     return uuid.uuid4().hex
 
 
+_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+
+
 # --- Data sets (raw rows) ---------------------------------------------------
 
 
+def _safe_id(value: str) -> str:
+    """Ids become folder names (and folders get deleted), so they must be plain."""
+    if not _ID_RE.fullmatch(value or ""):
+        raise ValueError(f"Invalid id: {value!r}")
+    return value
+
+
 def _set_dir(data_id: str) -> Path:
-    return SETS_DIR / data_id
+    return SETS_DIR / _safe_id(data_id)
 
 
 def _data_path(data_id: str) -> Path:
@@ -105,7 +116,7 @@ def load_data_frame(data_id: str) -> pd.DataFrame:
 
 
 def data_exists(data_id: str) -> bool:
-    return _dataset_path(data_id).exists()
+    return bool(_ID_RE.fullmatch(data_id or "")) and _dataset_path(data_id).exists()
 
 
 def list_data() -> list[DataSet]:
@@ -124,7 +135,7 @@ def list_data() -> list[DataSet]:
 
 
 def _project_dir(project_id: str) -> Path:
-    return PROJECTS_DIR / project_id
+    return PROJECTS_DIR / _safe_id(project_id)
 
 
 def _project_path(project_id: str) -> Path:
@@ -139,7 +150,7 @@ def create_project(meta: DatasetMeta) -> None:
 
 
 def dataset_exists(project_id: str) -> bool:
-    return _project_path(project_id).exists()
+    return bool(_ID_RE.fullmatch(project_id or "")) and _project_path(project_id).exists()
 
 
 def load_meta(project_id: str) -> DatasetMeta:

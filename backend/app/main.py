@@ -1315,9 +1315,13 @@ def update_crosstabs(dataset_id: str, payload: CrosstabsUpdate) -> DatasetMeta:
 @app.put("/api/datasets/{dataset_id}/meta", response_model=DatasetMeta)
 def replace_meta(dataset_id: str, payload: DatasetMeta) -> DatasetMeta:
     """Replace the whole analysis state at once (used by undo/redo)."""
-    _load(dataset_id)  # 404s if the dataset doesn't exist
+    meta, _ = _load(dataset_id)  # 404s if the dataset doesn't exist
     if payload.id != dataset_id:
         raise HTTPException(status_code=400, detail="Dataset id mismatch.")
+    # Undo/redo never moves a project to other data; a different data_id would
+    # also let a later delete remove the wrong folder.
+    if payload.data_id != meta.data_id:
+        raise HTTPException(status_code=400, detail="Data set mismatch.")
     storage.save_meta(payload)
     return payload
 
