@@ -84,6 +84,12 @@ export function FiltersManager({ meta, onChanged }: Props) {
     persist([...others, filter])
   }
 
+  // Opening or leaving the editor starts with no stale save error.
+  function startEdit(filter: Filter | null) {
+    setError(null)
+    setEditing(filter)
+  }
+
   function remove(id: string) {
     if (confirm('Delete this filter?'))
       persist(meta.filters.filter((f) => f.id !== id))
@@ -94,8 +100,9 @@ export function FiltersManager({ meta, onChanged }: Props) {
       <FilterEditor
         meta={meta}
         filter={editing}
+        error={error}
         onSave={saveOne}
-        onCancel={() => setEditing(null)}
+        onCancel={() => startEdit(null)}
       />
     )
   }
@@ -108,7 +115,7 @@ export function FiltersManager({ meta, onChanged }: Props) {
         <button
           className="primary"
           onClick={() =>
-            setEditing({
+            startEdit({
               id: newId(),
               name: 'New filter',
               match: 'all',
@@ -144,7 +151,7 @@ export function FiltersManager({ meta, onChanged }: Props) {
                 <td>{logicLabel(f)}</td>
                 <td>
                   <div className="row-actions">
-                    <button onClick={() => setEditing(f)}>Edit</button>
+                    <button onClick={() => startEdit(f)}>Edit</button>
                     <button className="danger" onClick={() => remove(f.id)}>
                       Delete
                     </button>
@@ -162,11 +169,13 @@ export function FiltersManager({ meta, onChanged }: Props) {
 function FilterEditor({
   meta,
   filter,
+  error,
   onSave,
   onCancel,
 }: {
   meta: DatasetMeta
   filter: Filter
+  error: string | null
   onSave: (filter: Filter) => void
   onCancel: () => void
 }) {
@@ -229,6 +238,7 @@ function FilterEditor({
           Save filter
         </button>
       </div>
+      {error && <p className="error">{error}</p>}
 
       {draft.conditions.length > 1 && (
         <p className="muted">
