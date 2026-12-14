@@ -1,6 +1,14 @@
 import { deepStrictEqual, strictEqual } from 'node:assert'
 import { test } from 'node:test'
-import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups.ts'
+import {
+  convertNetToMerge,
+  groupSelectedHeaders,
+  remapBannerGroups,
+  remapSegmentKeys,
+  remapSegmentRecord,
+  segmentRemoved,
+  segmentReset,
+} from './crosstabGroups.ts'
 
 const first = { id: 'a', label: 'A / B', members: ['A', 'B'], mode: 'merge' }
 const second = { id: 'b', label: 'C / D', members: ['C', 'D'], mode: 'merge' }
@@ -39,5 +47,33 @@ test('converting a NET to a merge absorbs overlapping merged groups', () => {
   const net = { id: 'net', label: 'NET', members: ['A', 'B', 'C'], mode: 'net' }
   deepStrictEqual(convertNetToMerge([first, net], net), [
     { ...net, label: 'A / B / C', mode: 'merge' },
+  ])
+})
+
+const SEP = '\u0001'
+const key = (seg, rest) => `${seg}${SEP}${rest}`
+
+test('removing a banner segment drops its settings and shifts later ones down', () => {
+  const map = segmentRemoved(1)
+  deepStrictEqual(
+    remapSegmentKeys([key(0, 'A'), key(1, 'B'), key(2, 'C'), key(2, '__var__')], map, SEP),
+    [key(0, 'A'), key(1, 'C'), key(1, '__var__')],
+  )
+  deepStrictEqual(remapSegmentRecord({ [key(1, 'B')]: 'b', [key(2, 'C')]: 'c' }, map, SEP), {
+    [key(1, 'C')]: 'c',
+  })
+  const groups = [
+    { id: 'x', seg: 1, label: 'NET', members: ['B'], mode: 'net' },
+    { id: 'y', seg: 2, label: 'NET', members: ['C', 'D'], mode: 'net' },
+  ]
+  deepStrictEqual(remapBannerGroups(groups, map), [{ ...groups[1], seg: 1 }])
+})
+
+test('changing a banner segment drops only that segment\'s settings', () => {
+  const map = segmentReset(0)
+  deepStrictEqual(remapSegmentKeys([key(0, 'A'), key(1, 'B')], map, SEP), [key(1, 'B')])
+  // Labels containing the separator keep everything after the segment prefix.
+  deepStrictEqual(remapSegmentKeys([key(1, `x${SEP}y`)], segmentRemoved(0), SEP), [
+    key(0, `x${SEP}y`),
   ])
 })

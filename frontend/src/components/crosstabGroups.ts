@@ -1,4 +1,58 @@
-import type { CrosstabGroup } from '../api'
+import type { BannerColumnGroup, CrosstabGroup } from '../api'
+
+/** New index for a banner segment's settings, or null to drop them. */
+export type SegmentMap = (seg: number) => number | null
+
+/** Segment ``si`` was removed: later segments shift down one. */
+export function segmentRemoved(si: number): SegmentMap {
+  return (seg) => (seg === si ? null : seg > si ? seg - 1 : seg)
+}
+
+/** Segment ``si`` changed variables: its category settings no longer apply. */
+export function segmentReset(si: number): SegmentMap {
+  return (seg) => (seg === si ? null : seg)
+}
+
+// Banner leaf and parent keys are `${seg}${sep}${rest}`.
+function remapKey(key: string, map: SegmentMap, sep: string): string | null {
+  const at = key.indexOf(sep)
+  const seg = at < 0 ? NaN : Number(key.slice(0, at))
+  if (!Number.isInteger(seg)) return key
+  const next = map(seg)
+  return next === null ? null : `${next}${key.slice(at)}`
+}
+
+export function remapSegmentKeys(keys: Iterable<string>, map: SegmentMap, sep: string): string[] {
+  const out: string[] = []
+  for (const key of keys) {
+    const next = remapKey(key, map, sep)
+    if (next !== null) out.push(next)
+  }
+  return out
+}
+
+export function remapSegmentRecord(
+  record: Record<string, string>,
+  map: SegmentMap,
+  sep: string,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(record)) {
+    const next = remapKey(key, map, sep)
+    if (next !== null) out[next] = value
+  }
+  return out
+}
+
+export function remapBannerGroups(
+  groups: BannerColumnGroup[],
+  map: SegmentMap,
+): BannerColumnGroup[] {
+  return groups.flatMap((group) => {
+    const seg = map(group.seg)
+    return seg === null ? [] : [{ ...group, seg }]
+  })
+}
 
 function absorbOverlappingMerges(
   groups: CrosstabGroup[],

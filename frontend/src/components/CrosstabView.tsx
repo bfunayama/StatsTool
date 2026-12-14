@@ -68,7 +68,16 @@ import {
   CrosstabBuilderHead,
 } from './CrosstabBuilder'
 import { useCrosstabSelection } from './useCrosstabSelection'
-import { convertNetToMerge, groupSelectedHeaders } from './crosstabGroups'
+import {
+  convertNetToMerge,
+  groupSelectedHeaders,
+  remapBannerGroups,
+  remapSegmentKeys,
+  remapSegmentRecord,
+  segmentRemoved,
+  segmentReset,
+  type SegmentMap,
+} from './crosstabGroups'
 import {
   Z_CRIT_95,
   fmtCount,
@@ -2142,27 +2151,42 @@ export function CrosstabView({ meta, onChanged }: Props) {
 
   // Set a banner segment's primary (level 0) or nested (level 1) variable.
   function setSegmentVar(si: number, level: 0 | 1, value: string) {
-    setBannerSegments((prev) =>
-      prev.map((seg, i) => {
-        if (i !== si) return seg
-        if (level === 0) {
-          if (!value) return { variables: [] }
-          // A pick-any question fills the segment with its options (no nesting).
-          if (value.startsWith('q:')) return { variables: [], question: value.slice(2) }
-          const nested = seg.variables[1]
-          return {
-            variables: nested && nested !== value ? [value, nested] : [value],
-          }
-        }
-        const primary = seg.variables[0]
-        if (!primary) return seg
-        return { variables: value ? [primary, value] : [primary] }
-      }),
-    )
+    const seg = bannerSegments[si]
+    if (!seg) return
+    let next: BannerSegment = seg
+    if (level === 0) {
+      if (!value) next = { variables: [] }
+      // A pick-any question fills the segment with its options (no nesting).
+      else if (value.startsWith('q:')) next = { variables: [], question: value.slice(2) }
+      else {
+        const nested = seg.variables[1]
+        next = { variables: nested && nested !== value ? [value, nested] : [value] }
+      }
+    } else {
+      const primary = seg.variables[0]
+      if (!primary) return
+      next = { variables: value ? [primary, value] : [primary] }
+    }
+    if (JSON.stringify(next) === JSON.stringify(seg)) return
+    setBannerSegments(bannerSegments.map((s, i) => (i === si ? next : s)))
+    remapBannerSettings(segmentReset(si))
   }
 
   function removeSegment(si: number) {
     setBannerSegments((prev) => prev.filter((_, i) => i !== si))
+    remapBannerSettings(segmentRemoved(si))
+  }
+
+  // Banner settings are keyed by segment index, so they follow segment edits.
+  function remapBannerSettings(map: SegmentMap) {
+    setBannerGroups((prev) => remapBannerGroups(prev, map))
+    setCatHidden((prev) => new Set(remapSegmentKeys(prev, map, CATSEP)))
+    setCatRemoved((prev) => new Set(remapSegmentKeys(prev, map, CATSEP)))
+    setCatRenames((prev) => remapSegmentRecord(prev, map, CATSEP))
+    setParentHidden((prev) => new Set(remapSegmentKeys(prev, map, CATSEP)))
+    setParentRemoved((prev) => new Set(remapSegmentKeys(prev, map, CATSEP)))
+    setParentRenames((prev) => remapSegmentRecord(prev, map, CATSEP))
+    setSelCats(new Set())
   }
 
   // --- Sub-column (advanced banner) helpers, keyed by segment + category ---
