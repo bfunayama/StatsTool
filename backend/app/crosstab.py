@@ -844,6 +844,19 @@ def _add_significance(
         for row in cells
     ]
 
+    # Each column's comparison base ("the rest" of its sub-group) is the same for
+    # every row, so build it once rather than per row.
+    rest_of: dict[int, tuple[pd.Series, float, float]] = {}
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        for ci in members:
+            rest = pd.Series(False, index=col_valids[ci].index)
+            for other in members:
+                if other != ci:
+                    rest = rest | col_valids[other]
+            rest_of[ci] = (rest, wsum(rest), n_of(rest))
+
     for ri, (_rlabel, row_mask, _rv) in enumerate(rows):
         for members in groups.values():
             if len(members) < 2:
@@ -852,13 +865,7 @@ def _add_significance(
                 p = props[ri][ci]
                 if p is None:
                     continue
-                # "Rest" = the other columns in this same sub-group.
-                rest = pd.Series(False, index=row_mask.index)
-                for other in members:
-                    if other != ci:
-                        rest = rest | col_valids[other]
-                base_rest = wsum(rest)
-                n_rest = n_of(rest)
+                rest, base_rest, n_rest = rest_of[ci]
                 if base_rest > 0 and n_rest > 0:
                     p_rest = wsum(row_mask & rest) / base_rest
                     z = _two_prop_z(p, col_n[ci], p_rest, n_rest)
