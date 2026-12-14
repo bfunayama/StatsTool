@@ -405,14 +405,37 @@ def _pearson(x, y, w=None) -> float | None:
     return float((w * xd * yd).sum() / denom)
 
 
-def _corr_significant(r: float | None, n: int) -> bool:
-    """Whether a Pearson r differs from 0 at 95% (two-tailed t-test, df = n-2)."""
+# Two-tailed 95% critical values of Student's t for df = 1..30.
+_T_CRIT_95 = (
+    12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+    2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+    2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
+)
+
+
+def _t_crit_95(df: float) -> float:
+    """Two-tailed 95% t critical value: table up to df 30, then the
+    Cornish-Fisher expansion about z (accurate to ~1e-4 beyond that)."""
+    if df < 31:
+        return _T_CRIT_95[max(1, int(df)) - 1]  # round df down (conservative)
+    z = 1.959963985
+    g1 = (z**3 + z) / 4
+    g2 = (5 * z**5 + 16 * z**3 + 3 * z) / 96
+    g3 = (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / 384
+    return z + g1 / df + g2 / df**2 + g3 / df**3
+
+
+def _corr_significant(r: float | None, n: float) -> bool:
+    """Whether a Pearson r differs from 0 at 95% (two-tailed t-test, df = n-2).
+
+    ``n`` is the effective sample size for weighted data.
+    """
     if r is None or n < 3:
         return False
     if abs(r) >= 1.0:
         return True
     t = abs(r) * math.sqrt((n - 2) / (1.0 - r * r))
-    return t > 1.96  # ~95% two-tailed critical value for survey-sized n
+    return t > _t_crit_95(n - 2)
 
 
 def _correlation_response(
@@ -451,7 +474,9 @@ def _correlation_response(
                 else None
             )
             diagonal = is_self and i == j
-            sig = False if diagonal else _corr_significant(r, n)
+            # Weighted data tests against its effective (Kish) sample size.
+            n_sig = compute.effective_n(weights[both]) if weights is not None else n
+            sig = False if diagonal else _corr_significant(r, n_sig)
             row_cells.append(CrosstabCell(count=float(n), corr=r, corr_sig=sig))
         cells.append(row_cells)
 
