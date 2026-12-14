@@ -1706,11 +1706,31 @@ export function CrosstabView({ meta, onChanged }: Props) {
     return { mean, variance: (popVar * n) / (n - 1), n }
   }
 
-  const netOverlap = (ci: number) =>
-    !!result &&
-    columnGroups.some(
-      (g) => g.mode === 'net' && g.label === result.columns[ci].label,
-    )
+  // Two columns are independent samples only when they are different categories
+  // of one single-response variable. Returns why not, or null when they are.
+  function columnOverlap(ca: number, cb: number): string | null {
+    if (!result) return null
+    const a = result.columns[ca]
+    const b = result.columns[cb]
+    if ((a.group ?? '') !== (b.group ?? ''))
+      return 'they are in different banner sections, which share respondents'
+    const isNet = (c: CrosstabColumn) =>
+      advancedBanner
+        ? bannerGroups.some(
+            (g) => g.mode === 'net' && g.seg === (c.seg ?? -1) && g.label === c.label,
+          )
+        : columnGroups.some((g) => g.mode === 'net' && g.label === c.label)
+    if (isNet(a) || isNet(b)) return 'NET columns overlap other columns'
+    const pickAny = advancedBanner
+      ? !!bannerSegments[a.seg ?? -1]?.question
+      : colValue.startsWith('q:')
+    if (pickAny) return 'Pick-Any options can be chosen together'
+    return null
+  }
+  // Column name as shown in the header (banner sub-columns have their own renames).
+  const sigColName = (c: CrosstabColumn) => (advancedBanner ? dispLeaf(c) : dispCol(c.label))
+  const overlapMessage = (reason: string) =>
+    `A significance test could not be conducted between these cells — ${reason}, so the samples are not independent.`
 
   // Compare the two selected cells; two %s → proportion test, two Means → mean
   // test. Result (or an error) is shown in a popup.
@@ -1730,10 +1750,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
     if (isMean(ka)) {
       const ca = Number(ka.slice(5))
       const cb = Number(kb.slice(5))
-      if (netOverlap(ca) || netOverlap(cb)) {
-        fail(
-          'A significance test could not be conducted between these cells — NET columns overlap other columns, so the samples are not independent.',
-        )
+      const overlap = columnOverlap(ca, cb)
+      if (overlap) {
+        fail(overlapMessage(overlap))
         return
       }
       const a = columnMeanStats(ca)
@@ -1750,8 +1769,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
       const z = (a.mean - b.mean) / se
       setSigTest({
         kind: 'mean',
-        labelA: `Mean · ${dispCol(result.columns[ca].label)}`,
-        labelB: `Mean · ${dispCol(result.columns[cb].label)}`,
+        labelA: `Mean · ${sigColName(result.columns[ca])}`,
+        labelB: `Mean · ${sigColName(result.columns[cb])}`,
         valueA: a.mean,
         valueB: b.mean,
         nA: a.n,
@@ -1772,10 +1791,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
       )
       return
     }
-    if (netOverlap(ca) || netOverlap(cb)) {
-      fail(
-        'A significance test could not be conducted between these cells — NET columns overlap other columns, so the samples are not independent.',
-      )
+    const overlap = columnOverlap(ca, cb)
+    if (overlap) {
+      fail(overlapMessage(overlap))
       return
     }
     const cellA = result.cells[ra][ca]
@@ -1795,8 +1813,8 @@ export function CrosstabView({ meta, onChanged }: Props) {
     }
     setSigTest({
       kind: 'proportion',
-      labelA: `${dispRow(result.row_labels[ra])} · ${dispCol(colA.label)}`,
-      labelB: `${dispRow(result.row_labels[rb])} · ${dispCol(colB.label)}`,
+      labelA: `${dispRow(result.row_labels[ra])} · ${sigColName(colA)}`,
+      labelB: `${dispRow(result.row_labels[rb])} · ${sigColName(colB)}`,
       valueA: cellA.column_pct,
       valueB: cellB.column_pct,
       nA,
