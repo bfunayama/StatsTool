@@ -8,6 +8,7 @@ target's rows.
 
 from __future__ import annotations
 
+from .compute import variable_inputs
 from .models import (
     CoalesceRecode,
     CountRecode,
@@ -26,16 +27,13 @@ def _derived_deps(var: Variable) -> list[str] | None:
     Segment classes are stored per row of the template's data, so they would
     attach to the wrong respondents on another data set.
     """
-    recode = var.recode
-    if isinstance(recode, SegmentRecode):
+    if isinstance(var.recode, SegmentRecode):
         return None
-    if var.source_name is not None:
-        return [var.source_name]
-    if isinstance(recode, (CoalesceRecode, CountRecode)):
-        return list(recode.sources)
-    if isinstance(recode, RulesRecode):
-        return [c.variable for rule in recode.rules for c in rule.conditions]
-    return None
+    if var.source_name is None and not isinstance(
+        var.recode, (CoalesceRecode, CountRecode, RulesRecode)
+    ):
+        return None
+    return variable_inputs(var)
 
 
 def apply_template(template: DatasetMeta, target: DataSet) -> DatasetMeta:

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .compute import FULL_ROWS_ATTR
+from .compute import DATA_KEY_ATTR, FULL_ROWS_ATTR
 from .models import (
     DataGroup,
     DataSet,
@@ -110,8 +110,11 @@ def load_data_record(data_id: str) -> DataSet:
 
 
 def load_data_frame(data_id: str) -> pd.DataFrame:
-    df = pd.read_parquet(_data_path(data_id))
+    path = _data_path(data_id)
+    df = pd.read_parquet(path)
     df.attrs[FULL_ROWS_ATTR] = len(df)
+    # Changes whenever the data is replaced (e.g. a refresh), invalidating caches.
+    df.attrs[DATA_KEY_ATTR] = f"{data_id}:{path.stat().st_mtime_ns}"
     return df
 
 

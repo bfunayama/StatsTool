@@ -7,7 +7,9 @@ them consistent (and nothing is duplicated on disk).
 
 from __future__ import annotations
 
+import threading
 import uuid
+from collections import OrderedDict
 
 import pandas as pd
 
@@ -38,6 +40,9 @@ _COMPACT_DELIMITERS = ("|", ";")
 # Frame attr holding the stored data set's full row count; set on load and kept
 # by pandas through filtering, so row-order data can be aligned to subsets.
 FULL_ROWS_ATTR = "full_n_rows"
+# Frame attr identifying the stored data (id + file modification time); set on
+# load so results computed from the full data can be cached.
+DATA_KEY_ATTR = "data_key"
 
 
 def build_index(variables: list[Variable]) -> dict[str, Variable]:
@@ -559,7 +564,75 @@ def combinations(
     return rows
 
 
+def variable_inputs(var: Variable) -> list[str]:
+    """Names of the variables a variable is computed from (empty for raw)."""
+    recode = var.recode
+    if var.source_name is not None:
+        return [var.source_name]
+    if isinstance(recode, (CoalesceRecode, CountRecode)):
+        return list(recode.sources)
+    if isinstance(recode, RulesRecode):
+        return [c.variable for rule in recode.rules for c in rule.conditions]
+    return []
+
+
+# Raking is the slowest part of a weighted table and its result depends only on
+# the data and the definitions involved, so recent results are kept.
+_WEIGHT_CACHE: OrderedDict[tuple, pd.Series] = OrderedDict()
+_WEIGHT_CACHE_SIZE = 32
+_WEIGHT_CACHE_LOCK = threading.Lock()
+
+
+def _weight_cache_key(
+    df: pd.DataFrame, index: dict[str, Variable], weight_var: Variable
+) -> tuple | None:
+    """Cache key, or None when the frame isn't the full stored data."""
+    data_key = df.attrs.get(DATA_KEY_ATTR)
+    if data_key is None or len(df) != df.attrs.get(FULL_ROWS_ATTR):
+        return None
+    spec = weight_var.weighting
+    names = [v for rim in (spec.rims if spec else []) for v in rim.variables]
+    seen: set[str] = set()
+    defs: list[str] = []
+    while names:
+        name = names.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        var = index.get(name)
+        if var is None:
+            defs.append(f"raw:{name}")
+            continue
+        defs.append(var.model_dump_json())
+        names.extend(variable_inputs(var))
+    spec_json = spec.model_dump_json() if spec else ""
+    return (data_key, spec_json, tuple(sorted(defs)))
+
+
 def compute_weights(
+    df: pd.DataFrame,
+    index: dict[str, Variable],
+    weight_var: Variable,
+) -> pd.Series:
+    """Rim weights for ``df``, reusing a cached result for the same data and
+    definitions (see ``_rake_weights``)."""
+    key = _weight_cache_key(df, index, weight_var)
+    if key is not None:
+        with _WEIGHT_CACHE_LOCK:
+            hit = _WEIGHT_CACHE.get(key)
+            if hit is not None:
+                _WEIGHT_CACHE.move_to_end(key)
+                return hit.copy()
+    weights = _rake_weights(df, index, weight_var)
+    if key is not None:
+        with _WEIGHT_CACHE_LOCK:
+            _WEIGHT_CACHE[key] = weights.copy()
+            while len(_WEIGHT_CACHE) > _WEIGHT_CACHE_SIZE:
+                _WEIGHT_CACHE.popitem(last=False)
+    return weights
+
+
+def _rake_weights(
     df: pd.DataFrame,
     index: dict[str, Variable],
     weight_var: Variable,
