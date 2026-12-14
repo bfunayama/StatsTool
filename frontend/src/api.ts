@@ -314,7 +314,7 @@ export interface CrosstabGroup {
 
 export interface BannerSegment {
   variables: string[]
-  question?: string
+  question?: string | null
 }
 
 export interface BannerColumnGroup {

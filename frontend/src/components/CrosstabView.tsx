@@ -442,7 +442,15 @@ export function CrosstabView({ meta, onChanged }: Props) {
   // Translate the column picker into the request's column/banner. A Pick-Any
   // question (colValue "q:<id>") becomes a one-segment banner of its options.
   function columnPayload(): { column: string | null; banner: BannerSegment[] } {
-    if (advancedBanner) return { column: null, banner: bannerSegments }
+    // Same shape the server echoes back, so saved and current specs compare equal.
+    if (advancedBanner)
+      return {
+        column: null,
+        banner: bannerSegments.map((s) => ({
+          variables: s.variables ?? [],
+          question: s.question ?? null,
+        })),
+      }
     if (colValue.startsWith('q:'))
       return { column: null, banner: [{ variables: [], question: colValue.slice(2) }] }
     return { column: colValue === TOTAL ? null : colValue, banner: [] }
