@@ -117,9 +117,11 @@ export function convertNetToMerge(
   const remaining = groups.filter((item) => !absorbed.has(item.id))
   const base = orderedMembers.join(' / ')
   const labels = new Set(remaining.map((item) => item.label))
-  let label = group.label === 'NET' ? base : group.label
+  // "NET" or a de-duplicated "NET 2" is an automatic label, so it follows the members.
+  const autoNet = /^NET( \d+)?$/.test(group.label)
+  let label = autoNet ? base : group.label
   let suffix = 2
-  if (group.label === 'NET') {
+  if (autoNet) {
     while (labels.has(label)) label = `${base} ${suffix++}`
   }
   return [...remaining, { ...group, label, members: orderedMembers, mode: 'merge' }]

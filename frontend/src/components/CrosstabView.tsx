@@ -2339,7 +2339,10 @@ export function CrosstabView({ meta, onChanged }: Props) {
       prev.map((g) => {
         if (g.seg !== seg || g.label !== label) return g
         const mode = g.mode === 'net' ? 'merge' : 'net'
-        return { ...g, mode, label: mode === 'net' ? 'NET' : g.members.join(' / ') }
+        // Labels key settings and React lists, so they must stay unique per segment.
+        const others = prev.filter((x) => x.seg === seg && x.id !== g.id)
+        const base = mode === 'net' ? 'NET' : g.members.join(' / ')
+        return { ...g, mode, label: uniqueGroupLabel(base, others) }
       }),
     )
   }
@@ -2654,7 +2657,9 @@ export function CrosstabView({ meta, onChanged }: Props) {
       if (g.label !== label) return g
       const mode = g.mode === 'net' ? 'merge' : 'net'
       const wasAuto = g.label === autoLabel(g.members, g.mode, order)
-      return { ...g, mode, label: wasAuto ? autoLabel(g.members, mode, order) : g.label }
+      if (!wasAuto) return { ...g, mode }
+      const others = groups.filter((x) => x.id !== g.id)
+      return { ...g, mode, label: uniqueGroupLabel(autoLabel(g.members, mode, order), others) }
     }
     setGroups(groups.map(flip))
   }

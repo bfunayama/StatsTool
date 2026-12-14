@@ -77,3 +77,10 @@ test('changing a banner segment drops only that segment\'s settings', () => {
     key(0, `x${SEP}y`),
   ])
 })
+
+test('converting a de-duplicated NET label to a merge uses the member label', () => {
+  const net2 = { id: 'n2', label: 'NET 2', members: ['C', 'D'], mode: 'net' }
+  deepStrictEqual(convertNetToMerge([net2], net2), [
+    { ...net2, label: 'C / D', mode: 'merge' },
+  ])
+})
