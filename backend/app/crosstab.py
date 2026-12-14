@@ -321,8 +321,7 @@ def _grid_numeric_series(
             series.append(pd.Series(float("nan"), index=df.index))
         else:
             s = compute.compute_display_series(df, index, member)
-            num = s.map(mapping) if mapping else s
-            series.append(pd.to_numeric(num, errors="coerce"))
+            series.append(_codes_or_numbers(s, mapping))
         labels.append(item.label)
     return series, labels
 
@@ -335,8 +334,17 @@ def _variable_numeric_series(df: pd.DataFrame, index, var: Variable) -> pd.Serie
         if not v.missing and v.value is not None
     }
     s = compute.compute_display_series(df, index, var)
-    num = s.map(coded) if coded else s
-    return pd.to_numeric(num, errors="coerce")
+    return _codes_or_numbers(s, coded)
+
+
+def _codes_or_numbers(s: pd.Series, codes: dict[str, float]) -> pd.Series:
+    """Labels as their value codes; a label without a code (e.g. a value added
+    by a data refresh) is parsed as a number, as crosstab means do, instead of
+    silently becoming missing."""
+    if not codes:
+        return pd.to_numeric(s, errors="coerce")
+    mapped = s.map(codes)
+    return pd.to_numeric(mapped.where(mapped.notna(), s), errors="coerce")
 
 
 def _corr_operand(
