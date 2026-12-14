@@ -1,6 +1,7 @@
-import type {
-  DragEvent as ReactDragEvent,
-  MouseEvent as ReactMouseEvent,
+import {
+  useState,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react'
 import type {
   BannerColumnGroup,
@@ -91,9 +92,9 @@ export interface CrosstabResultGridProps {
   // NET/merge groups and hidden items.
   rowGroups: CrosstabGroup[]
   columnGroups: CrosstabGroup[]
-  renameRowGroup: (id: string, label: string) => void
+  renameRowGroup: (id: string, label: string) => boolean
   removeRowGroup: (id: string) => void
-  renameColGroup: (id: string, label: string) => void
+  renameColGroup: (id: string, label: string) => boolean
   removeColGroup: (id: string) => void
   hiddenRowList: string[]
   hiddenColList: string[]
@@ -582,10 +583,10 @@ export function CrosstabResultGrid({
               {rowGroups.map((g) => (
                 <div key={g.id} className="ct-group-item">
                   <span className="badge">{g.mode}</span>
-                  <input
-                    className="cell-input"
-                    value={g.label}
-                    onChange={(e) => renameRowGroup(g.id, e.target.value)}
+                  <GroupLabelInput
+                    key={g.label}
+                    label={g.label}
+                    onCommit={(label) => renameRowGroup(g.id, label)}
                   />
                   <span className="muted ct-group-members">
                     {g.members.join(', ')}
@@ -603,10 +604,10 @@ export function CrosstabResultGrid({
               {columnGroups.map((g) => (
                 <div key={g.id} className="ct-group-item">
                   <span className="badge">{g.mode}</span>
-                  <input
-                    className="cell-input"
-                    value={g.label}
-                    onChange={(e) => renameColGroup(g.id, e.target.value)}
+                  <GroupLabelInput
+                    key={g.label}
+                    label={g.label}
+                    onCommit={(label) => renameColGroup(g.id, label)}
                   />
                   <span className="muted ct-group-members">
                     {g.members.join(', ')}
@@ -693,5 +694,32 @@ export function CrosstabResultGrid({
         </div>
       )}
     </>
+  )
+}
+
+// A group label keys its settings and refetches the table, so it is committed
+// on Enter/blur rather than per keystroke. A refused name reverts.
+function GroupLabelInput({
+  label,
+  onCommit,
+}: {
+  label: string
+  onCommit: (label: string) => boolean
+}) {
+  const [draft, setDraft] = useState(label)
+  function commit() {
+    if (draft !== label && !onCommit(draft)) setDraft(label)
+  }
+  return (
+    <input
+      className="cell-input"
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        else if (e.key === 'Escape') setDraft(label)
+      }}
+    />
   )
 }

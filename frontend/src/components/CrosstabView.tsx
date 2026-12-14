@@ -2876,12 +2876,56 @@ export function CrosstabView({ meta, onChanged }: Props) {
     setColumnGroups(columnGroups.filter((g) => g.id !== id))
   }
 
-  function renameRowGroup(id: string, label: string) {
-    setRowGroups(rowGroups.map((g) => (g.id === id ? { ...g, label } : g)))
+  function renameRowGroup(id: string, label: string): boolean {
+    return renameGroup('row', id, label)
   }
 
-  function renameColGroup(id: string, label: string) {
-    setColumnGroups(columnGroups.map((g) => (g.id === id ? { ...g, label } : g)))
+  function renameColGroup(id: string, label: string): boolean {
+    return renameGroup('col', id, label)
+  }
+
+  // A group's label keys its hidden/removed/order/display-rename settings, so
+  // they move with it. Empty or already-used names are refused.
+  function renameGroup(dim: 'row' | 'col', id: string, raw: string): boolean {
+    const label = raw.trim()
+    const groups = dim === 'row' ? rowGroups : columnGroups
+    const group = groups.find((g) => g.id === id)
+    if (!group || !label) return false
+    const old = group.label
+    if (label === old) return true
+    const shown = result
+      ? dim === 'row'
+        ? result.row_labels
+        : result.columns.map((c) => c.label)
+      : []
+    const taken = new Set([...groups.map((g) => g.label), ...shown, ...group.members])
+    taken.delete(old)
+    if (taken.has(label)) return false
+    const swap = (s: Set<string>) =>
+      s.has(old) ? new Set([...s].map((x) => (x === old ? label : x))) : s
+    const swapList = (l: string[]) => l.map((x) => (x === old ? label : x))
+    const swapRenames = (r: Record<string, string>) => {
+      if (!(old in r)) return r
+      const { [old]: shownAs, ...rest } = r
+      return { ...rest, [label]: shownAs }
+    }
+    const next = groups.map((g) => (g.id === id ? { ...g, label } : g))
+    if (dim === 'row') {
+      setRowGroups(next)
+      setRowHidden(swap)
+      setRowRemoved(swap)
+      setRowOrderList(swapList)
+      setRowRenames(swapRenames)
+      setSelRows(swap)
+    } else {
+      setColumnGroups(next)
+      setColHidden(swap)
+      setColRemoved(swap)
+      setColOrderList(swapList)
+      setColRenames(swapRenames)
+      setSelCols(swap)
+    }
+    return true
   }
 
   // True when nodeId is inside the currently-dragged node's subtree.
