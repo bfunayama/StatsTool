@@ -11,6 +11,15 @@
   margin-bottom: 1.25rem;
 }
 
+.app-title {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-credit {
+  font-size: 12px;
+}
+
 .muted {
   color: var(--text-muted);
 }

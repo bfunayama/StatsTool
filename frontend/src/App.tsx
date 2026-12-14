@@ -207,13 +207,16 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1
-          onClick={() => setDatasetId(null)}
-          style={{ cursor: 'pointer' }}
-          title="Back to datasets"
-        >
-          StatsTool
-        </h1>
+        <div className="app-title">
+          <h1
+            onClick={() => setDatasetId(null)}
+            style={{ cursor: 'pointer' }}
+            title="Back to datasets"
+          >
+            StatsTool
+          </h1>
+          <span className="app-credit muted">Built by Benjamin Funayama</span>
+        </div>
         {meta && (
           <span className="muted">
             {meta.name || meta.source_filename} · {meta.n_rows} rows ·{' '}
