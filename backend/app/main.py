@@ -1137,7 +1137,7 @@ def distinct_variable(dataset_id: str, name: str) -> DistinctResponse:
     order = compute.label_order(var)
     if order is not None:
         rank = {label: i for i, label in enumerate(order)}
-        pairs.sort(key=lambda p: (rank.get(p[0], len(order)), p[0]))
+        pairs.sort(key=lambda p: rank.get(p[0], len(order)))
     return DistinctResponse(
         values=[DistinctValue(value=v, count=c) for v, c in pairs],
         numeric=numeric,

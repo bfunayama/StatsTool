@@ -59,7 +59,17 @@ def distinct_values(series: pd.Series) -> tuple[list[tuple[str, int]], bool, flo
     is_numeric = bool(len(values)) and numeric_parsed.notna().mean() >= 0.9
     vmin = float(numeric_parsed.min()) if is_numeric and numeric_parsed.notna().any() else None
     vmax = float(numeric_parsed.max()) if is_numeric and numeric_parsed.notna().any() else None
-    pairs.sort(key=lambda p: p[0])
+    if is_numeric:
+        # 1, 2, 10 rather than 1, 10, 2; any non-numeric values follow.
+        def numeric_key(pair: tuple[str, int]) -> tuple[int, float, str]:
+            try:
+                return (0, float(pair[0]), pair[0])
+            except ValueError:
+                return (1, 0.0, pair[0])
+
+        pairs.sort(key=numeric_key)
+    else:
+        pairs.sort(key=lambda p: p[0])
     return pairs, is_numeric, vmin, vmax
 
 

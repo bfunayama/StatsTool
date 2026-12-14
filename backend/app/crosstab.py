@@ -38,7 +38,8 @@ def _ordered_categories(series: pd.Series, var: Variable) -> list[str]:
     order = compute.label_order(var)
     if order is not None:
         rank = {label: i for i, label in enumerate(order)}
-        labels.sort(key=lambda label: (rank.get(label, len(order)), label))
+        # Stable sort: values missing from the order keep distinct_values' order.
+        labels.sort(key=lambda label: rank.get(label, len(order)))
     return labels
 
 
